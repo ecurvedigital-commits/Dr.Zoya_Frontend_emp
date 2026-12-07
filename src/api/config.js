@@ -1,7 +1,10 @@
 // ─────────────────────────────────────────────────────────────
-//  Change the backend address here — this is the only place.
+//  Change the backend address here or via `.env` / `.env.local` (VITE_API_URL).
 // ─────────────────────────────────────────────────────────────
-export const BASE_URL = "https://dr-zoya-backend-2u5x.onrender.com/api/v1";
+export const BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  "https://dr-zoya-backend-2u5x.onrender.com/api/v1"
+).replace(/\/+$/, "");
 
 // Request timeout in milliseconds.
 export const TIMEOUT = 20000;

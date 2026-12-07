@@ -7,6 +7,7 @@ import LoginScreen from "./pages/LoginScreen";
 import PunchScreen from "./pages/PunchScreen";
 import Dashboard from "./pages/Dashboard";
 import Hrms from "./pages/Hrms";
+import Inventory from "./pages/Inventory";
 import { FullScreenLoader } from "./components/Loader";
 
 /** Logged-in users only. */
@@ -48,6 +49,7 @@ export default function App() {
           >
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/hrms" element={<Hrms />} />
+            <Route path="/inventory" element={<Inventory />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

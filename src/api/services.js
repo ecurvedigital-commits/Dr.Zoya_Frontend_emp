@@ -46,5 +46,16 @@ export const dashboardApi = {
 export const salaryApi = {
   /** month is 1-12. */
   month: (year, month) => api.get("/salary/month", { params: { year, month } }),
-  history: (months = 12) => api.get("/salary/history", { params: { months } }),
+  history: (months = 12) => api.get("/salary/history", { months }),
+};
+
+// ---------- Inventory (Clinic Staff View & Consumption) ----------
+export const inventoryApi = {
+  locations: () => api.get("/inventory/locations"),
+  categories: () => api.get("/inventory/categories"),
+  stock: (params = {}) => api.get("/inventory/stock", { params }),
+  batches: (params = {}) => api.get("/inventory/batches", { params }),
+  expiryAlerts: (params = {}) => api.get("/inventory/expiry-alerts", { params }),
+  transactions: (params = {}) => api.get("/inventory/transactions", { params }),
+  consume: (body) => api.post("/inventory/consume", body),
 };

@@ -19,7 +19,7 @@ const NAV = [
       { label: "Appointments", icon: "calendar" },
       { label: "Patients", icon: "users" },
       { label: "Treatments", icon: "sparkles" },
-      { label: "Inventory", icon: "clipboard" },
+      { to: "/inventory", label: "Inventory", icon: "clipboard" },
     ],
   },
   {

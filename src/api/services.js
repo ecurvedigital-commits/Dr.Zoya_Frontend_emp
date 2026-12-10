@@ -58,4 +58,79 @@ export const inventoryApi = {
   expiryAlerts: (params = {}) => api.get("/inventory/expiry-alerts", { params }),
   transactions: (params = {}) => api.get("/inventory/transactions", { params }),
   consume: (body) => api.post("/inventory/consume", body),
+  discrepancies: (params = {}) => api.get("/inventory/discrepancies", { params }),
+  reportDiscrepancy: (body) => api.post("/inventory/discrepancies", body),
+  createProduct: (body) => api.post("/inventory/products", body),
+  updateProduct: (id, body) => api.patch(`/inventory/products/${id}`, body),
+  createCategory: (body) => api.post("/inventory/categories", body),
+  updateCategory: (id, body) => api.patch(`/inventory/categories/${id}`, body),
+  purchaseOrders: (params = {}) => api.get("/inventory/purchase-orders", { params }),
+  getPurchaseOrder: (id) => api.get(`/inventory/purchase-orders/${id}`),
+  goodsReceipts: (params = {}) => api.get("/inventory/goods-receipts", { params }),
+  createGoodsReceipt: (body) => api.post("/inventory/goods-receipts", body),
+  transferStock: (body) => api.post("/inventory/transfer", body),
+  updateBatchStatus: (id, body) => api.patch(`/inventory/batches/${id}/status`, body),
+  salesConfig: () => api.get("/inventory/sales/config"),
+  createSale: (body) => api.post("/inventory/sales", body),
+  mySales: (params = {}) => api.get("/inventory/sales/my", { params }),
+};
+
+// ---------- Front-Desk Appointments & Consultations ----------
+export const appointmentsApi = {
+  config: () => api.get("/appointments/config"),
+  patients: (q = "") => api.get("/appointments/patients", { params: { q } }),
+  list: (params = {}) => api.get("/appointments", { params }),
+  create: (body) => api.post("/appointments", body),
+  collectPayment: (id, body) => api.post(`/appointments/${id}/collect-payment`, body),
+  updateStatus: (id, body) => api.patch(`/appointments/${id}/status`, body),
+};
+
+export const consultationsApi = {
+  config: () => api.get("/consultations/config"),
+  list: (params = {}) => api.get("/consultations", { params }),
+  create: (body) => api.post("/consultations", body),
+  update: (id, body) => api.patch(`/consultations/${id}`, body),
+  collectPayment: (id, body) => api.post(`/consultations/${id}/collect-payment`, body),
+  updateStatus: (id, body) => api.patch(`/consultations/${id}/status`, body),
+};
+
+// ---------- Patients & Phase-Wise Billing ----------
+function toPatientPayload(data, imageFile) {
+  if (!imageFile) return data;
+  const fd = new FormData();
+  Object.entries(data).forEach(([k, val]) => {
+    if (val === undefined || val === null) return;
+    fd.append(k, Array.isArray(val) ? JSON.stringify(val) : String(val));
+  });
+  fd.append("image", imageFile);
+  return fd;
+}
+
+export const patientsApi = {
+  config: () => api.get("/patients/config"),
+  list: (params = {}) => api.get("/patients", { params }),
+  get: (id) => api.get(`/patients/${id}`),
+  create: (data, imageFile) => api.post("/patients", toPatientPayload(data, imageFile)),
+  update: (id, data, imageFile) => api.patch(`/patients/${id}`, toPatientPayload(data, imageFile)),
+
+  listAlertPresets: () => api.get("/patients/alert-presets"),
+  createAlertPreset: (label) => api.post("/patients/alert-presets", { label }),
+  updateAlertPreset: (id, label) => api.patch(`/patients/alert-presets/${id}`, { label }),
+
+  addNote: (id, body) => api.post(`/patients/${id}/notes`, body),
+  addQuestionnaire: (id, body) => api.post(`/patients/${id}/questionnaires`, body),
+  addConsent: (id, body) => api.post(`/patients/${id}/consents`, body),
+  uploadFile: (id, data, file) => {
+    const fd = new FormData();
+    Object.entries(data).forEach(([k, val]) => {
+      if (val !== undefined && val !== null) fd.append(k, String(val));
+    });
+    fd.append("file", file);
+    return api.post(`/patients/${id}/files`, fd);
+  },
+  linkFamily: (id, body) => api.post(`/patients/${id}/family`, body),
+  unlinkFamily: (id, linkId) => api.delete(`/patients/${id}/family/${linkId}`),
+
+  createInvoice: (patientId, body) => api.post(`/patients/${patientId}/invoices`, body),
+  acceptPayment: (invoiceId, body) => api.post(`/patients/invoices/${invoiceId}/payments`, body),
 };

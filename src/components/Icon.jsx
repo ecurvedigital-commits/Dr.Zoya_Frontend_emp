@@ -170,6 +170,24 @@ const PATHS = {
       <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9" />
     </>
   ),
+  cart: (
+    <>
+      <circle cx="9" cy="19.5" r="1.5" />
+      <circle cx="17.5" cy="19.5" r="1.5" />
+      <path d="M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.2L21 7.5H6.5" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  trash: <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6" />,
+  edit: <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" />,
+  fileText: (
+    <>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 2v6h6M8 13h8M8 17h5" />
+    </>
+  ),
+  download: <path d="M12 4v11M7 11l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
+  rupee: <path d="M6 4h11M6 9h11M9 4a4.5 4.5 0 0 1 0 9H6l7 7" />,
 };
 
 export default function Icon({ name, className = "h-5 w-5", strokeWidth = 1.8 }) {

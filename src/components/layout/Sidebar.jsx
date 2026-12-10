@@ -15,12 +15,7 @@ const NAV = [
   },
   {
     section: "Clinic",
-    items: [
-      { label: "Appointments", icon: "calendar" },
-      { label: "Patients", icon: "users" },
-      { label: "Treatments", icon: "sparkles" },
-      { to: "/inventory", label: "Inventory", icon: "clipboard" },
-    ],
+    items: [{ label: "Treatments", icon: "sparkles" }],
   },
   {
     section: "Self service",
@@ -102,6 +97,31 @@ export default function Sidebar({ collapsed, mobileOpen, onClose, onToggleCollap
   const onDuty = todayRecord?.in && !todayRecord?.out;
   let navIndex = 0;
 
+  const navGroups = NAV.map((group) => {
+    if (group.section !== "Clinic") return group;
+    const items = [];
+    if (user?.canManagePatients) {
+      items.push({ to: "/patients", label: "Patients", icon: "users", badge: "Billing" });
+    }
+    if (user?.canManageAppointments) {
+      items.push({ to: "/appointments", label: "Appointments", icon: "calendar", badge: "Schedule" });
+      items.push({ to: "/consultations", label: "Consultations", icon: "clipboard", badge: "OPD" });
+    }
+    if (user?.canAccessInventory || user?.canManageInventory) {
+      items.push({
+        to: "/inventory",
+        label: "Inventory",
+        icon: "clipboard",
+        badge: user?.canManageInventory ? "Manager" : "Stock",
+      });
+    }
+    items.push(...group.items);
+    if (user?.canSellInventory) {
+      items.push({ to: "/sell", label: "Sell Products", icon: "cart", badge: "POS" });
+    }
+    return { ...group, items };
+  });
+
   return (
     <>
       {/* mobile backdrop */}
@@ -146,7 +166,7 @@ export default function Sidebar({ collapsed, mobileOpen, onClose, onToggleCollap
         </button>
 
         <nav className="scrollbar-thin relative mt-6 flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-4">
-          {NAV.map((group) => (
+          {navGroups.map((group) => (
             <div key={group.section}>
               {!collapsed ? (
                 <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.22em] text-indigo-200/35">

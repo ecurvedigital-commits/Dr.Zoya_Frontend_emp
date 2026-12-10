@@ -60,6 +60,43 @@ export default function AppProvider({ children }) {
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   }, []);
 
+  // Keep user permissions (e.g. canSellInventory) synced live when Admin assigns/unassigns.
+  useEffect(() => {
+    if (!user) return undefined;
+    let cancelled = false;
+    const syncMe = () => {
+      authApi
+        .me()
+        .then(({ user: me }) => {
+          if (cancelled || !me || me.role !== "employee") return;
+          setUser((prev) => {
+            if (!prev) return me;
+            if (
+              prev.canAccessInventory === me.canAccessInventory &&
+              prev.canManageInventory === me.canManageInventory &&
+              prev.canSellInventory === me.canSellInventory &&
+              prev.maxSaleDiscountPercent === me.maxSaleDiscountPercent &&
+              prev.canManageAppointments === me.canManageAppointments &&
+              prev.maxAppointmentDiscountPercent === me.maxAppointmentDiscountPercent &&
+              prev.canManagePatients === me.canManagePatients &&
+              prev.name === me.name
+            ) {
+              return prev;
+            }
+            return me;
+          });
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", syncMe);
+    const id = window.setInterval(syncMe, 30000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", syncMe);
+      window.clearInterval(id);
+    };
+  }, [user]);
+
   const login = useCallback(
     async (loginId, password, remember) => {
       const data = await authApi.login({ loginId: loginId.trim(), password, remember });

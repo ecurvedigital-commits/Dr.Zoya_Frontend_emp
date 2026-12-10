@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import clinicLogo from "../assets/clinic-logo.png";
 import { Logo } from "../components/Brand";
 import { useApp } from "../context/appContext";
 import { CLINIC } from "../utils/clinic";
@@ -147,24 +148,17 @@ export default function SplashScreen() {
             </div>
           </div>
 
-          {/* ---------- wordmark ---------- */}
-          <h1 className="mt-8 flex overflow-hidden pb-1 text-7xl font-extrabold leading-none tracking-tight sm:text-8xl">
-            {CLINIC.short.split("").map((ch, i) => (
-              <span
-                key={i}
-                className="wordmark-letter inline-block"
-                style={{ animationDelay: `${0.7 + i * 0.12}s, 0s` }}
-              >
-                {ch}
-              </span>
-            ))}
-          </h1>
+          {/* ---------- official full logo wordmark ---------- */}
+          <div className="animate-fade-up mt-7 rounded-2xl bg-white px-6 py-3 shadow-2xl shadow-indigo-500/25 ring-1 ring-white/40 [animation-delay:0.8s]">
+            <img
+              src={clinicLogo}
+              alt={CLINIC.name}
+              className="h-14 w-auto object-contain sm:h-16 select-none"
+              draggable={false}
+            />
+          </div>
 
-          <p className="animate-tracking-in mt-4 whitespace-nowrap pl-[0.42em] text-[11px] font-bold tracking-[0.42em] text-sky-100/90 [animation-delay:1.1s] sm:text-sm">
-            {CLINIC.tagline}
-          </p>
-
-          <div className="animate-fade-up mt-6 flex items-center gap-4 [animation-delay:1.6s]">
+          <div className="animate-fade-up mt-6 flex items-center gap-4 [animation-delay:1.3s]">
             <span className="h-px w-14 bg-gradient-to-r from-transparent via-sky-300/60 to-sky-300/60" />
             <span className="font-signature text-2xl text-indigo-100 sm:text-[28px]">{CLINIC.doctor}</span>
             <span className="h-px w-14 bg-gradient-to-l from-transparent via-violet-300/60 to-violet-300/60" />

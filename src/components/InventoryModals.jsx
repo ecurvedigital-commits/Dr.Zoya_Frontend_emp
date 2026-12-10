@@ -1,0 +1,819 @@
+import { useEffect, useState } from "react";
+import { inventoryApi } from "../api/services";
+import { errorMessage } from "../api/axios";
+import Icon from "./Icon";
+import Modal from "./Modal";
+import { dateKey } from "../utils/attendance";
+
+export function DiscrepancyModal({ product: initialProduct, products = [], locations = [], onClose, onSaved }) {
+  const defaultLoc = locations.find((l) => l.isDefault)?.id || locations[0]?.id || "";
+  const [productId, setProductId] = useState(initialProduct?.id || products[0]?.id || "");
+  const [locationId, setLocationId] = useState(defaultLoc);
+  const [batchId, setBatchId] = useState("");
+  const [batches, setBatches] = useState([]);
+  const [physicalCount, setPhysicalCount] = useState("");
+  const [reason, setReason] = useState("");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const activeProduct = products.find((p) => p.id === productId) || initialProduct;
+  const locBal = activeProduct?.locationBalances?.find((b) => b.locationId === locationId)?.quantity;
+  const selectedBatch = batches.find((b) => b.id === batchId);
+  const systemQty = selectedBatch ? selectedBatch.availableQuantity : locBal ?? activeProduct?.currentStock ?? 0;
+
+  useEffect(() => {
+    if (!productId) return;
+    let cancelled = false;
+    inventoryApi
+      .batches({ productId, locationId: locationId || undefined, limit: 50 })
+      .then((res) => {
+        if (!cancelled) setBatches(res.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setBatches([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, locationId]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (!productId) return setError("Please select a product.");
+    if (physicalCount === "" || Number(physicalCount) < 0) {
+      return setError("Enter valid counted quantity (0 or greater).");
+    }
+    if (reason.trim().length < 3) {
+      return setError("Please enter reason for mismatch (at least 3 chars).");
+    }
+    setSaving(true);
+    try {
+      await inventoryApi.reportDiscrepancy({
+        productId,
+        locationId: locationId || undefined,
+        batchId: batchId || undefined,
+        physicalCount: Number(physicalCount),
+        reason: reason.trim(),
+        notes: notes.trim() || undefined,
+      });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Could not submit discrepancy report."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} label="Report Stock Discrepancy">
+      <div className="overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-100 bg-amber-50/70 px-6 py-5">
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-amber-700">Stock Audit Mismatch</p>
+            <h3 className="text-lg font-extrabold text-slate-900">Report Stock Discrepancy</h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Admin reviews your count before any stock balance adjustment is applied.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-white">
+            <Icon name="x" className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={submit} className="space-y-4 p-6">
+          {error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{error}</p>}
+
+          {!initialProduct && (
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Product *</span>
+              <select
+                value={productId}
+                onChange={(e) => {
+                  setProductId(e.target.value);
+                  setBatchId("");
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
+              >
+                <option value="">Select product...</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.productCode})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Location</span>
+              <select
+                value={locationId}
+                onChange={(e) => {
+                  setLocationId(e.target.value);
+                  setBatchId("");
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
+              >
+                {locations
+                  .filter((l) => l.isActive)
+                  .map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Batch (optional)</span>
+              <select
+                value={batchId}
+                onChange={(e) => setBatchId(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
+              >
+                <option value="">All / Location Total</option>
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.batchNumber} ({b.availableQuantity} avail)
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 p-3.5 text-sm">
+            <div>
+              <span className="text-[11px] font-bold uppercase text-slate-400">System Balance</span>
+              <p className="text-lg font-extrabold text-slate-800">
+                {systemQty} {activeProduct?.unit || ""}
+              </p>
+            </div>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase text-indigo-700">Actual Count *</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={physicalCount}
+                onChange={(e) => setPhysicalCount(e.target.value)}
+                placeholder="Enter shelf count"
+                className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-bold outline-none focus:border-indigo-400"
+              />
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Reason *</span>
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. Broken vial found during shelf count, unrecorded treatment usage"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-400"
+            />
+          </label>
+
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Additional Notes</span>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Optional details for admin review"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400"
+            />
+          </label>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full cursor-pointer rounded-2xl bg-amber-600 py-3 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+          >
+            {saving ? "Submitting Report..." : "Submit Discrepancy to Admin"}
+          </button>
+        </form>
+      </div>
+    </Modal>
+  );
+}
+
+export function CategoryFormModal({ categories = [], onClose, onSaved }) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (name.trim().length < 2) return setError("Category name must be at least 2 characters.");
+    setSaving(true);
+    try {
+      await inventoryApi.createCategory({ name: name.trim(), description: description.trim() || undefined });
+      setName("");
+      setDescription("");
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err, "Failed to create category."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} label="Inventory Categories">
+      <div className="overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900">Manage Categories</h3>
+            <p className="text-xs text-slate-500">Add clinic inventory categories</p>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100">
+            <Icon name="x" className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-4">
+          <form onSubmit={submit} className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            {error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{error}</p>}
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="New category name (e.g. Serums, Consumables)"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400"
+            />
+            <div className="flex gap-2">
+              <input
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Description (optional)"
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400"
+              />
+              <button
+                type="submit"
+                disabled={saving}
+                className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {saving ? "Adding..." : "Add"}
+              </button>
+            </div>
+          </form>
+
+          <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-2xl border border-slate-100">
+            {categories.map((c) => (
+              <div key={c.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
+                <div>
+                  <p className="font-bold text-slate-800">{c.name}</p>
+                  {c.description && <p className="text-xs text-slate-400">{c.description}</p>}
+                </div>
+                <span className="text-xs font-semibold text-slate-400">{c.productCount ?? 0} items</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function ProductFormModal({ product, categories = [], locations = [], onClose, onSaved }) {
+  const isEdit = Boolean(product);
+  const [name, setName] = useState(product?.name || "");
+  const [productCode, setProductCode] = useState(product?.productCode || "");
+  const [sku, setSku] = useState(product?.sku || "");
+  const [barcode, setBarcode] = useState(product?.barcode || "");
+  const [category, setCategory] = useState(product?.category?.id || categories[0]?.id || "");
+  const [brand, setBrand] = useState(product?.brand || "");
+  const [unit, setUnit] = useState(product?.unit || "pcs");
+  const [sellingPrice, setSellingPrice] = useState(product ? String(product.sellingPrice ?? 0) : "");
+  const [taxPercent, setTaxPercent] = useState(product ? String(product.taxPercent ?? 0) : "0");
+  const [minStock, setMinStock] = useState(product ? String(product.minStock ?? 0) : "5");
+  const [reorderLevel, setReorderLevel] = useState(product ? String(product.reorderLevel ?? 0) : "10");
+  const [trackBatch, setTrackBatch] = useState(Boolean(product?.trackBatch));
+  const [trackExpiry, setTrackExpiry] = useState(Boolean(product?.trackExpiry));
+  const [initialStock, setInitialStock] = useState("0");
+  const [locationId, setLocationId] = useState(locations.find((l) => l.isDefault)?.id || locations[0]?.id || "");
+  const [batchNumber, setBatchNumber] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [description, setDescription] = useState(product?.description || "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (name.trim().length < 2) return setError("Product name is required.");
+    if (!category) return setError("Please select a category.");
+    if (sellingPrice === "" || Number(sellingPrice) < 0) return setError("Enter valid MRP / Selling Price.");
+    setSaving(true);
+    try {
+      const payload = {
+        name: name.trim(),
+        productCode: productCode.trim() || undefined,
+        sku: sku.trim() || undefined,
+        barcode: barcode.trim() || undefined,
+        category,
+        brand: brand.trim() || undefined,
+        unit: unit.trim() || "pcs",
+        ...(!isEdit
+          ? {
+              sellingPrice: Number(sellingPrice),
+              taxPercent: Number(taxPercent || 0),
+            }
+          : {}),
+        minStock: Number(minStock || 0),
+        reorderLevel: Number(reorderLevel || 0),
+        trackBatch: trackBatch || trackExpiry,
+        trackExpiry,
+        description: description.trim() || undefined,
+      };
+      if (isEdit) {
+        await inventoryApi.updateProduct(product.id, payload);
+      } else {
+        await inventoryApi.createProduct({
+          ...payload,
+          initialStock: Number(initialStock || 0),
+          locationId: Number(initialStock || 0) > 0 ? locationId || undefined : undefined,
+          batchNumber: batchNumber.trim() || undefined,
+          expiryDate: expiryDate || undefined,
+        });
+      }
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Failed to save product."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} label={isEdit ? "Edit Product" : "Add Product"}>
+      <div className="overflow-hidden rounded-3xl bg-white shadow-2xl max-h-[90vh] flex flex-col">
+        <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900">{isEdit ? `Edit ${product.name}` : "Add New Product"}</h3>
+            <p className="text-xs text-slate-500">
+              {isEdit
+                ? "Product MRP, GST %, and purchase cost are locked (Admin-only)"
+                : "Purchase cost & price updates after creation are managed only by Admin"}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100">
+            <Icon name="x" className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={submit} className="space-y-4 overflow-y-auto p-6">
+          {error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{error}</p>}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block sm:col-span-2">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Product Name *</span>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Vitamin C Serum 30ml"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Category *</span>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">Select category...</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Brand</span>
+              <input
+                value={brand}
+                onChange={(e) => setBrand(e.target.value)}
+                placeholder="Optional"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-3 grid-cols-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Code (optional)</span>
+              <input value={productCode} onChange={(e) => setProductCode(e.target.value)} placeholder="Auto PRD-" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">SKU</span>
+              <input value={sku} onChange={(e) => setSku(e.target.value)} placeholder="Optional" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Barcode</span>
+              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Optional" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+          </div>
+
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Unit</span>
+              <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="pcs" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">
+                MRP (₹) *{isEdit ? " (Locked)" : ""}
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={sellingPrice}
+                disabled={isEdit}
+                onChange={(e) => setSellingPrice(e.target.value)}
+                className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold ${
+                  isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : ""
+                }`}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">
+                Incl. GST %{isEdit ? " (Locked)" : ""}
+              </span>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                value={taxPercent}
+                disabled={isEdit}
+                onChange={(e) => setTaxPercent(e.target.value)}
+                className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm ${
+                  isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : ""
+                }`}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Min / Reorder</span>
+              <div className="flex gap-1">
+                <input type="number" min="0" value={minStock} onChange={(e) => setMinStock(e.target.value)} title="Min Stock" className="w-1/2 rounded-xl border border-slate-200 px-2 py-2 text-sm" />
+                <input type="number" min="0" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} title="Reorder Level" className="w-1/2 rounded-xl border border-slate-200 px-2 py-2 text-sm" />
+              </div>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-5 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-700">
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input type="checkbox" checked={trackBatch || trackExpiry} onChange={(e) => setTrackBatch(e.target.checked)} />
+              Track Batch #
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={trackExpiry}
+                onChange={(e) => {
+                  setTrackExpiry(e.target.checked);
+                  if (e.target.checked) setTrackBatch(true);
+                }}
+              />
+              Track Expiry Date
+            </label>
+          </div>
+
+          {!isEdit && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              <p className="text-xs font-extrabold uppercase text-slate-500">Opening Stock (optional)</p>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Opening Qty</span>
+                  <input type="number" min="0" value={initialStock} onChange={(e) => setInitialStock(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Location</span>
+                  <select value={locationId} onChange={(e) => setLocationId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+                    {locations.filter((l) => l.isActive).map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </label>
+                {(Number(initialStock) > 0 && (trackBatch || trackExpiry)) && (
+                  <>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-bold text-slate-600">Batch # *</span>
+                      <input value={batchNumber} onChange={(e) => setBatchNumber(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                    </label>
+                    {trackExpiry && (
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-bold text-slate-600">Expiry Date *</span>
+                        <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                      </label>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Description</span>
+            <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+          </label>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full cursor-pointer rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+          >
+            {saving ? "Saving..." : isEdit ? "Update Product" : "Create Product"}
+          </button>
+        </form>
+      </div>
+    </Modal>
+  );
+}
+
+export function TransferModal({ products = [], locations = [], onClose, onSaved }) {
+  const activeLocs = locations.filter((l) => l.isActive);
+  const [productId, setProductId] = useState(products[0]?.id || "");
+  const [fromLocationId, setFromLocationId] = useState(activeLocs[0]?.id || "");
+  const [toLocationId, setToLocationId] = useState(activeLocs[1]?.id || "");
+  const [quantity, setQuantity] = useState("1");
+  const [reason, setReason] = useState("Moved to clinic treatment room");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [idemKey] = useState(() => `trf-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (!productId || !fromLocationId || !toLocationId) return setError("Select product and both locations.");
+    if (fromLocationId === toLocationId) return setError("Source and destination locations must be different.");
+    if (Number(quantity) <= 0) return setError("Quantity must be greater than 0.");
+    setSaving(true);
+    try {
+      await inventoryApi.transferStock({
+        productId,
+        fromLocationId,
+        toLocationId,
+        quantity: Number(quantity),
+        reason: reason.trim(),
+        idempotencyKey: idemKey,
+      });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Stock transfer failed."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} label="Transfer Stock">
+      <div className="overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900">Transfer Stock Between Locations</h3>
+            <p className="text-xs text-slate-500">Shift stock from Main Store to treatment rooms or pharmacy</p>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100">
+            <Icon name="x" className="h-4 w-4" />
+          </button>
+        </div>
+        <form onSubmit={submit} className="space-y-4 p-6">
+          {error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{error}</p>}
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Product *</span>
+            <select value={productId} onChange={(e) => setProductId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.sellableStock ?? p.currentStock} {p.unit} avail)
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">From Location *</span>
+              <select value={fromLocationId} onChange={(e) => setFromLocationId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                {activeLocs.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">To Location *</span>
+              <select value={toLocationId} onChange={(e) => setToLocationId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                {activeLocs.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Quantity *</span>
+            <input type="number" min="0.01" step="0.01" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-bold" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Reason *</span>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+          </label>
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full cursor-pointer rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+          >
+            {saving ? "Transferring..." : "Complete Stock Transfer"}
+          </button>
+        </form>
+      </div>
+    </Modal>
+  );
+}
+
+export function ReceivePOModal({ po, locations = [], onClose, onSaved }) {
+  const [detail, setDetail] = useState(null);
+  const [locationId, setLocationId] = useState(po?.location?.id || locations.find((l) => l.isDefault)?.id || "");
+  const [receivedDate, setReceivedDate] = useState(() => dateKey(new Date()));
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [notes, setNotes] = useState("");
+  const [rows, setRows] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [idemKey] = useState(() => `grn-emp-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+  useEffect(() => {
+    if (!po?.id) return;
+    let cancelled = false;
+    inventoryApi
+      .getPurchaseOrder(po.id)
+      .then((res) => {
+        if (cancelled) return;
+        const p = res.purchaseOrder;
+        setDetail(p);
+        setRows(
+          (p.items || [])
+            .filter((it) => it.pendingQuantity > 0)
+            .map((it) => ({
+              poItemId: it.id,
+              productName: it.productName,
+              productCode: it.productCode,
+              unit: it.unit,
+              pendingQuantity: it.pendingQuantity,
+              trackBatch: it.trackBatch,
+              trackExpiry: it.trackExpiry,
+              receivedQuantity: String(it.pendingQuantity),
+              damagedQuantity: "0",
+              batchNumber: "",
+              manufacturingDate: "",
+              expiryDate: "",
+            })),
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) setError(errorMessage(err, "Could not load purchase order details."));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [po?.id]);
+
+  const updateRow = (idx, field, value) => {
+    setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    const items = rows
+      .filter((r) => Number(r.receivedQuantity || 0) > 0 || Number(r.damagedQuantity || 0) > 0)
+      .map((r) => ({
+        poItemId: r.poItemId,
+        receivedQuantity: Number(r.receivedQuantity || 0),
+        damagedQuantity: Number(r.damagedQuantity || 0),
+        batchNumber: r.batchNumber.trim() || undefined,
+        manufacturingDate: r.manufacturingDate || undefined,
+        expiryDate: r.expiryDate || undefined,
+      }));
+    if (!items.length) return setError("Enter received or damaged quantity for at least one item.");
+    setSaving(true);
+    try {
+      await inventoryApi.createGoodsReceipt({
+        purchaseOrderId: po.id,
+        locationId: locationId || undefined,
+        receivedDate,
+        invoiceNumber: invoiceNumber.trim() || undefined,
+        notes: notes.trim() || undefined,
+        idempotencyKey: idemKey,
+        items,
+      });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Could not record stock inward."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} label="Receive Stock (PO Inward)">
+      <div className="overflow-hidden rounded-3xl bg-white shadow-2xl max-h-[90vh] flex flex-col">
+        <div className="flex items-start justify-between border-b border-slate-100 bg-emerald-50/70 px-6 py-5">
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">{po.poNumber}</p>
+            <h3 className="text-lg font-extrabold text-slate-900">Receive Purchased Stock</h3>
+            <p className="text-xs text-slate-500">Supplier: {po.supplier?.name || "—"}</p>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-white">
+            <Icon name="x" className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={submit} className="space-y-4 overflow-y-auto p-6">
+          {error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{error}</p>}
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Location</span>
+              <select value={locationId} onChange={(e) => setLocationId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+                {locations.filter((l) => l.isActive).map((l) => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Received Date</span>
+              <input type="date" value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Supplier Challan / Inv #</span>
+              <input value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} placeholder="Optional" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+          </div>
+
+          {!detail ? (
+            <p className="py-6 text-center text-xs text-slate-500">Loading order items...</p>
+          ) : !rows.length ? (
+            <p className="py-6 text-center text-xs text-slate-500">No pending items left to receive on this PO.</p>
+          ) : (
+            <div className="space-y-3">
+              {rows.map((r, idx) => (
+                <div key={r.poItemId} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-extrabold text-slate-800">{r.productName}</p>
+                      <p className="text-[11px] text-slate-400">{r.productCode} · Pending: {r.pendingQuantity} {r.unit}</p>
+                    </div>
+                  </div>
+                  <div className="grid gap-2 grid-cols-2 sm:grid-cols-5">
+                    <label className="block">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Good Qty</span>
+                      <input type="number" min="0" max={r.pendingQuantity} step="0.01" value={r.receivedQuantity} onChange={(e) => updateRow(idx, "receivedQuantity", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold" />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Damaged</span>
+                      <input type="number" min="0" max={r.pendingQuantity} step="0.01" value={r.damagedQuantity} onChange={(e) => updateRow(idx, "damagedQuantity", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Batch #{r.trackBatch ? " *" : ""}</span>
+                      <input value={r.batchNumber} onChange={(e) => updateRow(idx, "batchNumber", e.target.value)} placeholder="Batch" className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs" />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Mfg Date</span>
+                      <input type="date" value={r.manufacturingDate} onChange={(e) => updateRow(idx, "manufacturingDate", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs" />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Expiry{r.trackExpiry ? " *" : ""}</span>
+                      <input type="date" value={r.expiryDate} onChange={(e) => updateRow(idx, "expiryDate", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs" />
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Delivery notes (optional)"
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+          />
+
+          <button
+            type="submit"
+            disabled={saving || !rows.length}
+            className="w-full cursor-pointer rounded-2xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+          >
+            {saving ? "Recording Inward..." : "Record Goods Receipt (Stock Inward)"}
+          </button>
+        </form>
+      </div>
+    </Modal>
+  );
+}

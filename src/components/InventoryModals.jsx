@@ -5,6 +5,9 @@ import Icon from "./Icon";
 import Modal from "./Modal";
 import { dateKey } from "../utils/attendance";
 
+const round2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const isDiscreteUnit = (value) => ["tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules"].includes(String(value || "").trim().toLowerCase());
+
 export function DiscrepancyModal({ product: initialProduct, products = [], locations = [], onClose, onSaved }) {
   const defaultLoc = locations.find((l) => l.isDefault)?.id || locations[0]?.id || "";
   const [productId, setProductId] = useState(initialProduct?.id || products[0]?.id || "");
@@ -288,6 +291,9 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
   const [brand, setBrand] = useState(product?.brand || "");
   const [unit, setUnit] = useState(product?.unit || "pcs");
   const [sellingPrice, setSellingPrice] = useState(product ? String(product.sellingPrice ?? 0) : "");
+  const [unitsPerPack, setUnitsPerPack] = useState("1");
+  const [packMrp, setPackMrp] = useState("");
+  const [packPurchaseCost, setPackPurchaseCost] = useState("");
   const [taxPercent, setTaxPercent] = useState(product ? String(product.taxPercent ?? 0) : "0");
   const [minStock, setMinStock] = useState(product ? String(product.minStock ?? 0) : "5");
   const [reorderLevel, setReorderLevel] = useState(product ? String(product.reorderLevel ?? 0) : "10");
@@ -301,12 +307,33 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  const packSize = Number(unitsPerPack);
+  const packLabel = ["tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules"].includes(unit.trim().toLowerCase())
+    ? "strip"
+    : "pack";
+  const unitSellingPrice = packSize > 0 ? round2(Number(packMrp || 0) / packSize) : 0;
+  const unitPurchaseCost = packSize > 0 ? round2(Number(packPurchaseCost || 0) / packSize) : 0;
+
   const submit = async (e) => {
     e.preventDefault();
     setError("");
     if (name.trim().length < 2) return setError("Product name is required.");
     if (!category) return setError("Please select a category.");
-    if (sellingPrice === "" || Number(sellingPrice) < 0) return setError("Enter valid MRP / Selling Price.");
+    if (!isEdit) {
+      if (!unit.trim()) return setError("Enter the stock and sale unit (use tab for tablets).");
+      if (!Number.isInteger(packSize) || packSize < 1) return setError("Units per pack must be a whole number of at least 1.");
+      if (isDiscreteUnit(unit) && initialStock !== "" && !Number.isInteger(Number(initialStock))) {
+        return setError(`Opening stock must be a whole number of ${unit.trim()} units.`);
+      }
+      if (packMrp === "" || !Number.isFinite(Number(packMrp)) || Number(packMrp) < 0) {
+        return setError(`Enter the ${packLabel} MRP.`);
+      }
+      if (packPurchaseCost !== "" && (!Number.isFinite(Number(packPurchaseCost)) || Number(packPurchaseCost) < 0)) {
+        return setError(`Enter the supplier's ${packLabel} cost.`);
+      }
+    } else if (sellingPrice === "" || Number(sellingPrice) < 0) {
+      return setError("Enter valid MRP / Selling Price.");
+    }
     setSaving(true);
     try {
       const payload = {
@@ -316,10 +343,9 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
         barcode: barcode.trim() || undefined,
         category,
         brand: brand.trim() || undefined,
-        unit: unit.trim() || "pcs",
         ...(!isEdit
           ? {
-              sellingPrice: Number(sellingPrice),
+              sellingPrice: unitSellingPrice,
               taxPercent: Number(taxPercent || 0),
             }
           : {}),
@@ -334,6 +360,8 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
       } else {
         await inventoryApi.createProduct({
           ...payload,
+          unit: unit.trim(),
+          ...(packPurchaseCost === "" ? {} : { purchasePrice: unitPurchaseCost }),
           initialStock: Number(initialStock || 0),
           locationId: Number(initialStock || 0) > 0 ? locationId || undefined : undefined,
           batchNumber: batchNumber.trim() || undefined,
@@ -350,7 +378,7 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
   };
 
   return (
-    <Modal open onClose={onClose} label={isEdit ? "Edit Product" : "Add Product"}>
+    <Modal open onClose={onClose} label={isEdit ? "Edit Product" : "Add Product"} maxWidth="max-w-3xl">
       <div className="overflow-hidden rounded-3xl bg-white shadow-2xl max-h-[90vh] flex flex-col">
         <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5">
           <div>
@@ -358,7 +386,7 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
             <p className="text-xs text-slate-500">
               {isEdit
                 ? "Product MRP, GST %, and purchase cost are locked (Admin-only)"
-                : "Purchase cost & price updates after creation are managed only by Admin"}
+                : "Enter pack prices once; stock and sales use the base unit shown below."}
             </p>
           </div>
           <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100">
@@ -375,7 +403,7 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Vitamin C Serum 30ml"
+                placeholder="e.g. Augmentin 625mg Tablet"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400"
               />
             </label>
@@ -420,53 +448,73 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
             </label>
           </div>
 
-          <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold text-slate-600">Unit</span>
-              <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="pcs" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold text-slate-600">
-                MRP (₹) *{isEdit ? " (Locked)" : ""}
-              </span>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={sellingPrice}
-                disabled={isEdit}
-                onChange={(e) => setSellingPrice(e.target.value)}
-                className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold ${
-                  isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : ""
-                }`}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold text-slate-600">
-                Incl. GST %{isEdit ? " (Locked)" : ""}
-              </span>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                step="0.5"
-                value={taxPercent}
-                disabled={isEdit}
-                onChange={(e) => setTaxPercent(e.target.value)}
-                className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm ${
-                  isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : ""
-                }`}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-bold text-slate-600">Min / Reorder</span>
-              <div className="flex gap-1">
-                <input type="number" min="0" value={minStock} onChange={(e) => setMinStock(e.target.value)} title="Min Stock" className="w-1/2 rounded-xl border border-slate-200 px-2 py-2 text-sm" />
-                <input type="number" min="0" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} title="Reorder Level" className="w-1/2 rounded-xl border border-slate-200 px-2 py-2 text-sm" />
+          <section className="space-y-4 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4">
+            <div>
+              <h4 className="text-sm font-extrabold text-slate-800">Unit &amp; Pack Pricing</h4>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Enter the supplier item price before purchase GST; the system converts it to the stock/sale unit.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-600">Stock &amp; Sale Unit *</span>
+                <input
+                  value={unit}
+                  disabled={isEdit}
+                  onChange={(e) => setUnit(e.target.value)}
+                  placeholder="e.g. tab"
+                  className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm ${isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : "bg-white"}`}
+                />
+                {!isEdit && <span className="mt-1 block text-[11px] text-slate-500">For tablets, enter <b>tab</b>.</span>}
+              </label>
+              {!isEdit && (
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Tabs / Units per {packLabel} *</span>
+                  <input type="number" min="1" step="1" value={unitsPerPack} onChange={(e) => setUnitsPerPack(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                </label>
+              )}
+              {isEdit ? (
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">MRP per {unit || "unit"} (₹) · Admin-only</span>
+                  <input type="number" min="0" step="0.01" value={sellingPrice} disabled className="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-sm font-bold text-slate-500" />
+                </label>
+              ) : (
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">{packLabel === "strip" ? "Strip MRP" : "Pack MRP"} (₹) *</span>
+                  <input type="number" min="0" step="0.01" value={packMrp} onChange={(e) => setPackMrp(e.target.value)} placeholder={packLabel === "strip" ? "e.g. 120.00" : "e.g. 500.00"} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold" />
+                </label>
+              )}
+              {!isEdit && (
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">{packLabel === "strip" ? "Supplier strip cost" : "Supplier pack cost"} before GST (₹)</span>
+                  <input type="number" min="0" step="0.01" value={packPurchaseCost} onChange={(e) => setPackPurchaseCost(e.target.value)} placeholder="Optional · invoice rate before GST" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold" />
+                  <span className="mt-1 block text-[11px] text-slate-500">Leave blank if unknown; Admin can add it later.</span>
+                </label>
+              )}
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-600">Incl. GST % {isEdit ? "· Admin-only" : ""}</span>
+                <input type="number" min="0" max="100" step="0.5" value={taxPercent} disabled={isEdit} onChange={(e) => setTaxPercent(e.target.value)} className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm ${isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : "bg-white"}`} />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Min Stock ({unit || "unit"})</span>
+                  <input type="number" min="0" value={minStock} onChange={(e) => setMinStock(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Reorder ({unit || "unit"})</span>
+                  <input type="number" min="0" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                </label>
               </div>
-            </label>
-          </div>
-
+            </div>
+            {!isEdit && packSize >= 1 && Number.isFinite(packSize) && (
+              <div className="rounded-xl border border-indigo-100 bg-white px-3.5 py-2.5 text-xs text-slate-700">
+                <span className="font-extrabold">Per {unit || "unit"}:</span>{" "}
+                MRP <b>₹{unitSellingPrice.toFixed(2)}</b> · Supplier cost{" "}
+                {packPurchaseCost === "" ? <b className="text-amber-700">Not entered</b> : <b>₹{unitPurchaseCost.toFixed(2)}</b>}
+                {unit.trim().toLowerCase() === "tab" && <span className="ml-1 text-slate-500">(all quantities are entered as tabs)</span>}
+              </div>
+            )}
+          </section>
           <div className="flex flex-wrap gap-5 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-700">
             <label className="inline-flex cursor-pointer items-center gap-2">
               <input type="checkbox" checked={trackBatch || trackExpiry} onChange={(e) => setTrackBatch(e.target.checked)} />
@@ -490,8 +538,9 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
               <p className="text-xs font-extrabold uppercase text-slate-500">Opening Stock (optional)</p>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-xs font-bold text-slate-600">Opening Qty</span>
-                  <input type="number" min="0" value={initialStock} onChange={(e) => setInitialStock(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Opening Qty ({unit || "unit"})</span>
+                  <input type="number" min="0" step={isDiscreteUnit(unit) ? "1" : "0.01"} value={initialStock} onChange={(e) => setInitialStock(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                  <span className="mt-1 block text-[11px] text-slate-500">Enter stock in the base unit, e.g. 1 strip of 10 = 10 tab.</span>
                 </label>
                 <label className="block">
                   <span className="mb-1 block text-xs font-bold text-slate-600">Location</span>
@@ -646,6 +695,7 @@ export function ReceivePOModal({ po, locations = [], onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [idemKey] = useState(() => `grn-emp-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const isDiscreteUnit = (value) => ["tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules"].includes(String(value || "").trim().toLowerCase());
 
   useEffect(() => {
     if (!po?.id) return;
@@ -774,11 +824,11 @@ export function ReceivePOModal({ po, locations = [], onClose, onSaved }) {
                   <div className="grid gap-2 grid-cols-2 sm:grid-cols-5">
                     <label className="block">
                       <span className="text-[10px] font-bold uppercase text-slate-500">Good Qty</span>
-                      <input type="number" min="0" max={r.pendingQuantity} step="0.01" value={r.receivedQuantity} onChange={(e) => updateRow(idx, "receivedQuantity", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold" />
+                      <input type="number" min="0" max={r.pendingQuantity} step={isDiscreteUnit(r.unit) ? "1" : "0.01"} value={r.receivedQuantity} onChange={(e) => updateRow(idx, "receivedQuantity", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold" />
                     </label>
                     <label className="block">
                       <span className="text-[10px] font-bold uppercase text-slate-500">Damaged</span>
-                      <input type="number" min="0" max={r.pendingQuantity} step="0.01" value={r.damagedQuantity} onChange={(e) => updateRow(idx, "damagedQuantity", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />
+                      <input type="number" min="0" max={r.pendingQuantity} step={isDiscreteUnit(r.unit) ? "1" : "0.01"} value={r.damagedQuantity} onChange={(e) => updateRow(idx, "damagedQuantity", e.target.value)} className="mt-0.5 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />
                     </label>
                     <label className="block">
                       <span className="text-[10px] font-bold uppercase text-slate-500">Batch #{r.trackBatch ? " *" : ""}</span>

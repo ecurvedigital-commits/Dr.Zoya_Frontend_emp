@@ -119,9 +119,8 @@ export default function SplashScreen() {
       </div>
 
       <div
-        className={`relative z-10 flex w-full flex-1 flex-col items-center justify-between transition-all duration-700 ease-[cubic-bezier(0.65,0,0.35,1)] ${
-          leaving ? "-translate-y-6 scale-[1.04] opacity-0 blur-md" : ""
-        }`}
+        className={`relative z-10 flex w-full flex-1 flex-col items-center justify-between transition-all duration-700 ease-[cubic-bezier(0.65,0,0.35,1)] ${leaving ? "-translate-y-6 scale-[1.04] opacity-0 blur-md" : ""
+          }`}
       >
         {/* badge */}
         <div className="animate-fade-in flex items-center gap-2.5 rounded-full border border-white/10 bg-white/[0.04] px-4 py-1.5 text-[10px] font-bold tracking-[0.32em] text-sky-100/80 backdrop-blur-md">

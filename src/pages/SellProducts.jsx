@@ -16,6 +16,7 @@ const PAYMENT_METHODS = [
 const PAY_LABEL = { upi_qr: "UPI / QR", cash: "Cash", card: "Card" };
 
 const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+const isDiscreteUnit = (unit) => ["tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules"].includes(String(unit || "").trim().toLowerCase());
 
 function ReceiptModal({ sale, onClose }) {
   if (!sale) return null;
@@ -74,6 +75,7 @@ export default function SellProducts() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Cart & checkout state
   const [cart, setCart] = useState([]); // [{ product, quantity }]
@@ -127,7 +129,10 @@ export default function SellProducts() {
         if (!cancelled) setError(errorMessage(err, "Could not load sales workspace."));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -198,14 +203,18 @@ export default function SellProducts() {
   };
 
   const setCartQty = (productId, qty) => {
-    const val = Number(qty);
+    const current = cart.find((item) => item.product.id === productId);
+    const discrete = isDiscreteUnit(current?.product.unit);
+    const rawValue = Number(qty);
+    const val = discrete && Number.isFinite(rawValue) ? Math.floor(rawValue) : rawValue;
     if (Number.isNaN(val) || val <= 0) {
       setCart((prev) => prev.filter((x) => x.product.id !== productId));
       return;
     }
     setCart((prev) =>
       prev.map((x) => {
-        const maxAvail = x.product.sellableStock ?? x.product.currentStock ?? 0;
+        const stock = x.product.sellableStock ?? x.product.currentStock ?? 0;
+        const maxAvail = isDiscreteUnit(x.product.unit) ? Math.floor(stock) : stock;
         return x.product.id === productId ? { ...x, quantity: Math.min(val, maxAvail) } : x;
       }),
     );
@@ -266,10 +275,11 @@ export default function SellProducts() {
         </div>
         <button
           type="button"
-          onClick={() => setReloadKey((k) => k + 1)}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          onClick={() => { setRefreshing(true); setReloadKey((k) => k + 1); }}
+          disabled={refreshing}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
         >
-          <Icon name="refresh" className="h-4 w-4" /> Refresh
+          <Icon name="refresh" className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> {refreshing ? "Refreshing..." : "Refresh"}
         </button>
       </div>
 
@@ -368,7 +378,8 @@ export default function SellProducts() {
                       <input
                         type="number"
                         min="1"
-                        max={product.sellableStock ?? product.currentStock}
+                        step={isDiscreteUnit(product.unit) ? "1" : "0.01"}
+                        max={isDiscreteUnit(product.unit) ? Math.floor(product.sellableStock ?? product.currentStock) : product.sellableStock ?? product.currentStock}
                         value={quantity}
                         onChange={(e) => setCartQty(product.id, e.target.value)}
                         className="w-12 rounded-lg border border-slate-200 py-1 text-center text-xs font-bold"

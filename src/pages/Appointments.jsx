@@ -39,6 +39,7 @@ export default function Appointments() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Filters
   const [q, setQ] = useState("");
@@ -94,7 +95,10 @@ export default function Appointments() {
         if (!cancelled) setError(errorMessage(err, "Could not load appointments"));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -200,11 +204,12 @@ export default function Appointments() {
         </div>
         <button
           type="button"
-          onClick={() => setReloadKey((k) => k + 1)}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          onClick={() => { setRefreshing(true); setReloadKey((k) => k + 1); }}
+          disabled={refreshing}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
         >
-          <Icon name="refresh" className="h-4 w-4" />
-          Refresh
+          <Icon name="refresh" className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+          {refreshing ? "Refreshing..." : "Refresh"}
         </button>
       </div>
 

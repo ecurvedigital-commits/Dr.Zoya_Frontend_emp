@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppContext } from "./appContext";
-import { AUTH_EXPIRED_EVENT, ApiError } from "../api/axios";
+import {
+  AUTH_EXPIRED_EVENT,
+  ApiError,
+  clearSelectedBranchId,
+  getSelectedBranchId,
+  setSelectedBranchId,
+} from "../api/axios";
 import { attendanceApi, authApi } from "../api/services";
 import { clearToken, getToken, setToken } from "../api/token";
 import { DEFAULT_SHIFT, toRecord } from "../utils/attendance";
@@ -9,11 +15,14 @@ export default function AppProvider({ children }) {
   const [user, setUser] = useState(null);
   const [today, setToday] = useState(null); // data from GET /attendance/today
   const [booting, setBooting] = useState(() => Boolean(getToken()));
-  // bumps after every punch so pages refetch their data
+  const [branchIdState, setBranchIdState] = useState(() => getSelectedBranchId());
+  // bumps after every punch/branch switch so pages refetch their data
   const [version, setVersion] = useState(0);
 
   const resetSession = useCallback(() => {
     clearToken();
+    clearSelectedBranchId();
+    setBranchIdState("");
     setUser(null);
     setToday(null);
   }, []);
@@ -36,6 +45,12 @@ export default function AppProvider({ children }) {
           resetSession();
           return;
         }
+        const meBranches = me.branches?.length ? me.branches : me.branch ? [me.branch] : [];
+        const savedBranch = getSelectedBranchId();
+        const validBranch =
+          meBranches.find((b) => b.id === savedBranch)?.id || meBranches[0]?.id || "";
+        setSelectedBranchId(validBranch);
+        setBranchIdState(validBranch);
         setUser(me);
         const t = await attendanceApi.today();
         if (!cancelled) setToday(t);
@@ -79,7 +94,9 @@ export default function AppProvider({ children }) {
               prev.canManageAppointments === me.canManageAppointments &&
               prev.maxAppointmentDiscountPercent === me.maxAppointmentDiscountPercent &&
               prev.canManagePatients === me.canManagePatients &&
-              prev.name === me.name
+              prev.name === me.name &&
+              prev.branch?.id === me.branch?.id &&
+              JSON.stringify(prev.branches || []) === JSON.stringify(me.branches || [])
             ) {
               return prev;
             }
@@ -112,6 +129,14 @@ export default function AppProvider({ children }) {
         });
       }
       setToken(data.token, remember);
+      const meBranches = data.user?.branches?.length
+        ? data.user.branches
+        : data.user?.branch
+          ? [data.user.branch]
+          : [];
+      const initialBranch = meBranches[0]?.id || "";
+      setSelectedBranchId(initialBranch);
+      setBranchIdState(initialBranch);
       const t = await attendanceApi.today();
       setUser(data.user);
       setToday(t);
@@ -142,12 +167,48 @@ export default function AppProvider({ children }) {
     return toRecord(record);
   }, [refreshToday]);
 
+  const branches = useMemo(() => {
+    if (user?.branches?.length) return user.branches;
+    if (user?.branch) return [user.branch];
+    return [];
+  }, [user]);
+
+  const activeBranchId = useMemo(() => {
+    if (!branches.length) return "";
+    return branches.some((b) => b.id === branchIdState) ? branchIdState : branches[0].id;
+  }, [branches, branchIdState]);
+
+  useEffect(() => {
+    if (activeBranchId && getSelectedBranchId() !== activeBranchId) {
+      setSelectedBranchId(activeBranchId);
+    }
+  }, [activeBranchId]);
+
+  const activeBranch = useMemo(
+    () => branches.find((b) => b.id === activeBranchId) || branches[0] || user?.branch || null,
+    [branches, activeBranchId, user],
+  );
+
+  const selectBranch = useCallback(
+    (nextBranchId) => {
+      if (!branches.some((b) => b.id === nextBranchId)) return;
+      setSelectedBranchId(nextBranchId);
+      setBranchIdState(nextBranchId);
+      setVersion((v) => v + 1);
+    },
+    [branches],
+  );
+
   const todayRecord = useMemo(() => toRecord(today?.record), [today]);
   const shift = today?.shift || DEFAULT_SHIFT;
 
   const value = useMemo(
     () => ({
       user,
+      branches,
+      activeBranchId,
+      activeBranch,
+      selectBranch,
       booting,
       today,
       todayRecord,
@@ -159,7 +220,23 @@ export default function AppProvider({ children }) {
       punchOut,
       refreshToday,
     }),
-    [user, booting, today, todayRecord, shift, version, login, logout, punchIn, punchOut, refreshToday],
+    [
+      user,
+      branches,
+      activeBranchId,
+      activeBranch,
+      selectBranch,
+      booting,
+      today,
+      todayRecord,
+      shift,
+      version,
+      login,
+      logout,
+      punchIn,
+      punchOut,
+      refreshToday,
+    ],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

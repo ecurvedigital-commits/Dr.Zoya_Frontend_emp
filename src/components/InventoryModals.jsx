@@ -299,13 +299,84 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
   const [reorderLevel, setReorderLevel] = useState(product ? String(product.reorderLevel ?? 0) : "10");
   const [trackBatch, setTrackBatch] = useState(Boolean(product?.trackBatch));
   const [trackExpiry, setTrackExpiry] = useState(Boolean(product?.trackExpiry));
-  const [initialStock, setInitialStock] = useState("0");
-  const [locationId, setLocationId] = useState(locations.find((l) => l.isDefault)?.id || locations[0]?.id || "");
+  const [initialStock, setInitialStock] = useState(product ? String(product.currentStock ?? 0) : "0");
+  const defaultLocId = locations.find((l) => l.isDefault)?.id || locations[0]?.id || "";
+  const [locationId, setLocationId] = useState(defaultLocId);
+  const [locBalances, setLocBalances] = useState([]);
+  const [productBatches, setProductBatches] = useState([]);
+  const [selectedBatchId, setSelectedBatchId] = useState("");
   const [batchNumber, setBatchNumber] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
+  const [stockReason, setStockReason] = useState("");
+  const [loadingDetails, setLoadingDetails] = useState(isEdit);
   const [description, setDescription] = useState(product?.description || "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [adjustIdemKey] = useState(() => `emp-adj-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+  useEffect(() => {
+    if (!isEdit || !product?.id) return;
+    let cancelled = false;
+    inventoryApi
+      .getProduct(product.id)
+      .then((res) => {
+        if (cancelled) return;
+        const p = res.product || {};
+        if (p.description !== undefined) setDescription(p.description || "");
+        if (p.sku !== undefined) setSku(p.sku || "");
+        if (p.barcode !== undefined) setBarcode(p.barcode || "");
+        if (p.brand !== undefined) setBrand(p.brand || "");
+        const locs = res.locations || [];
+        const batches = res.batches || [];
+        setLocBalances(locs);
+        setProductBatches(batches);
+        const preferredLoc =
+          locs.find((b) => b.location?.id === defaultLocId) ||
+          locs.find((b) => Number(b.quantity) > 0) ||
+          locs[0];
+        const initLocId = preferredLoc?.location?.id || defaultLocId;
+        setLocationId(initLocId);
+        const initLocQty = preferredLoc ? Number(preferredLoc.quantity ?? 0) : Number(p.currentStock ?? product.currentStock ?? 0);
+        setInitialStock(String(initLocQty));
+        const locBatches = batches.filter((b) => !initLocId || b.location?.id === initLocId);
+        const firstBatch = locBatches.find((b) => b.availableQuantity > 0) || locBatches[0] || null;
+        setSelectedBatchId(firstBatch?.id || "");
+        setBatchNumber(firstBatch?.batchNumber || "");
+        setExpiryDate(firstBatch?.expiryDate || "");
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingDetails(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isEdit, product?.id, product?.currentStock, defaultLocId]);
+
+  const activeLocBalance = locBalances.find((b) => b.location?.id === locationId);
+  const originalLocQty = isEdit
+    ? (activeLocBalance ? Number(activeLocBalance.quantity ?? 0) : locBalances.length ? 0 : Number(product?.currentStock ?? 0))
+    : 0;
+  const batchesAtLocation = productBatches.filter((b) => !locationId || b.location?.id === locationId);
+  const selectedBatch = batchesAtLocation.find((b) => b.id === selectedBatchId) || null;
+
+  const handleLocationChange = (nextLocId) => {
+    setLocationId(nextLocId);
+    const bal = locBalances.find((b) => b.location?.id === nextLocId);
+    setInitialStock(String(bal ? Number(bal.quantity ?? 0) : 0));
+    const nextBatches = productBatches.filter((b) => !nextLocId || b.location?.id === nextLocId);
+    const first = nextBatches.find((b) => b.availableQuantity > 0) || nextBatches[0] || null;
+    setSelectedBatchId(first?.id || "");
+    setBatchNumber(first?.batchNumber || "");
+    setExpiryDate(first?.expiryDate || "");
+  };
+
+  const handleBatchSelect = (nextBatchId) => {
+    setSelectedBatchId(nextBatchId);
+    const match = batchesAtLocation.find((b) => b.id === nextBatchId);
+    setBatchNumber(match?.batchNumber || "");
+    setExpiryDate(match?.expiryDate || "");
+  };
 
   const packSize = Number(unitsPerPack);
   const packLabel = ["tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules"].includes(unit.trim().toLowerCase())
@@ -319,8 +390,8 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
     setError("");
     if (name.trim().length < 2) return setError("Product name is required.");
     if (!category) return setError("Please select a category.");
+    if (!unit.trim()) return setError("Enter the stock and sale unit (use tab for tablets).");
     if (!isEdit) {
-      if (!unit.trim()) return setError("Enter the stock and sale unit (use tab for tablets).");
       if (!Number.isInteger(packSize) || packSize < 1) return setError("Units per pack must be a whole number of at least 1.");
       if (isDiscreteUnit(unit) && initialStock !== "" && !Number.isInteger(Number(initialStock))) {
         return setError(`Opening stock must be a whole number of ${unit.trim()} units.`);
@@ -331,8 +402,16 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
       if (packPurchaseCost !== "" && (!Number.isFinite(Number(packPurchaseCost)) || Number(packPurchaseCost) < 0)) {
         return setError(`Enter the supplier's ${packLabel} cost.`);
       }
-    } else if (sellingPrice === "" || Number(sellingPrice) < 0) {
-      return setError("Enter valid MRP / Selling Price.");
+    } else {
+      if (sellingPrice === "" || !Number.isFinite(Number(sellingPrice)) || Number(sellingPrice) < 0) {
+        return setError("Enter valid MRP / Selling Price.");
+      }
+      if (initialStock === "" || !Number.isFinite(Number(initialStock)) || Number(initialStock) < 0) {
+        return setError("Stock quantity cannot be negative.");
+      }
+      if (isDiscreteUnit(unit) && !Number.isInteger(Number(initialStock))) {
+        return setError(`Stock quantity must be a whole number of ${unit.trim()} units.`);
+      }
     }
     setSaving(true);
     try {
@@ -343,12 +422,9 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
         barcode: barcode.trim() || undefined,
         category,
         brand: brand.trim() || undefined,
-        ...(!isEdit
-          ? {
-              sellingPrice: unitSellingPrice,
-              taxPercent: Number(taxPercent || 0),
-            }
-          : {}),
+        unit: unit.trim(),
+        sellingPrice: isEdit ? Number(sellingPrice) : unitSellingPrice,
+        taxPercent: Number(taxPercent || 0),
         minStock: Number(minStock || 0),
         reorderLevel: Number(reorderLevel || 0),
         trackBatch: trackBatch || trackExpiry,
@@ -357,10 +433,44 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
       };
       if (isEdit) {
         await inventoryApi.updateProduct(product.id, payload);
+
+        const nextBatchNum = batchNumber.trim();
+        const nextExp = expiryDate || null;
+        if (selectedBatch) {
+          const batchChanged =
+            (nextBatchNum && nextBatchNum !== selectedBatch.batchNumber) ||
+            nextExp !== (selectedBatch.expiryDate || null);
+          if (batchChanged) {
+            await inventoryApi.updateBatch(selectedBatch.id, {
+              ...(nextBatchNum && nextBatchNum !== selectedBatch.batchNumber ? { batchNumber: nextBatchNum } : {}),
+              expiryDate: nextExp,
+              reason: stockReason.trim() || "Batch / expiry corrected by staff",
+            });
+          }
+        }
+
+        const nextQty = Number(initialStock || 0);
+        const qtyChanged = round2(nextQty) !== round2(originalLocQty);
+        if (qtyChanged) {
+          await inventoryApi.adjustStock({
+            productId: product.id,
+            locationId: locationId || undefined,
+            adjustmentType: "set",
+            targetQuantity: nextQty,
+            ...(nextQty < originalLocQty && selectedBatch ? { batchId: selectedBatch.id } : {}),
+            ...(nextQty > originalLocQty
+              ? {
+                  batchNumber: nextBatchNum || undefined,
+                  expiryDate: nextExp || undefined,
+                }
+              : {}),
+            reason: stockReason.trim() || "Opening / current stock quantity corrected by staff",
+            idempotencyKey: adjustIdemKey,
+          });
+        }
       } else {
         await inventoryApi.createProduct({
           ...payload,
-          unit: unit.trim(),
           ...(packPurchaseCost === "" ? {} : { purchasePrice: unitPurchaseCost }),
           initialStock: Number(initialStock || 0),
           locationId: Number(initialStock || 0) > 0 ? locationId || undefined : undefined,
@@ -385,7 +495,7 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
             <h3 className="text-lg font-extrabold text-slate-900">{isEdit ? `Edit ${product.name}` : "Add New Product"}</h3>
             <p className="text-xs text-slate-500">
               {isEdit
-                ? "Product MRP, GST %, and purchase cost are locked (Admin-only)"
+                ? "Edit product details, unit, MRP, stock quantity, or batch expiry date (supplier cost remains Admin-only)."
                 : "Enter pack prices once; stock and sales use the base unit shown below."}
             </p>
           </div>
@@ -452,7 +562,9 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
             <div>
               <h4 className="text-sm font-extrabold text-slate-800">Unit &amp; Pack Pricing</h4>
               <p className="mt-0.5 text-xs text-slate-500">
-                Enter the supplier item price before purchase GST; the system converts it to the stock/sale unit.
+                {isEdit
+                  ? "Update base unit, MRP per unit, GST %, or stock alert thresholds."
+                  : "Enter the supplier item price before purchase GST; the system converts it to the stock/sale unit."}
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -460,10 +572,9 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
                 <span className="mb-1 block text-xs font-bold text-slate-600">Stock &amp; Sale Unit *</span>
                 <input
                   value={unit}
-                  disabled={isEdit}
                   onChange={(e) => setUnit(e.target.value)}
                   placeholder="e.g. tab"
-                  className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm ${isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : "bg-white"}`}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                 />
                 {!isEdit && <span className="mt-1 block text-[11px] text-slate-500">For tablets, enter <b>tab</b>.</span>}
               </label>
@@ -475,8 +586,8 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
               )}
               {isEdit ? (
                 <label className="block">
-                  <span className="mb-1 block text-xs font-bold text-slate-600">MRP per {unit || "unit"} (₹) · Admin-only</span>
-                  <input type="number" min="0" step="0.01" value={sellingPrice} disabled className="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-sm font-bold text-slate-500" />
+                  <span className="mb-1 block text-xs font-bold text-slate-600">MRP per {unit || "unit"} (₹) *</span>
+                  <input type="number" min="0" step="0.01" value={sellingPrice} onChange={(e) => setSellingPrice(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-800" />
                 </label>
               ) : (
                 <label className="block">
@@ -492,8 +603,8 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
                 </label>
               )}
               <label className="block">
-                <span className="mb-1 block text-xs font-bold text-slate-600">Incl. GST % {isEdit ? "· Admin-only" : ""}</span>
-                <input type="number" min="0" max="100" step="0.5" value={taxPercent} disabled={isEdit} onChange={(e) => setTaxPercent(e.target.value)} className={`w-full rounded-xl border border-slate-200 px-3 py-2 text-sm ${isEdit ? "cursor-not-allowed bg-slate-100 text-slate-500" : "bg-white"}`} />
+                <span className="mb-1 block text-xs font-bold text-slate-600">Incl. GST %</span>
+                <input type="number" min="0" max="100" step="0.5" value={taxPercent} onChange={(e) => setTaxPercent(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block">
@@ -533,40 +644,89 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
             </label>
           </div>
 
-          {!isEdit && (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
-              <p className="text-xs font-extrabold uppercase text-slate-500">Opening Stock (optional)</p>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1 block text-xs font-bold text-slate-600">Opening Qty ({unit || "unit"})</span>
-                  <input type="number" min="0" step={isDiscreteUnit(unit) ? "1" : "0.01"} value={initialStock} onChange={(e) => setInitialStock(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
-                  <span className="mt-1 block text-[11px] text-slate-500">Enter stock in the base unit, e.g. 1 strip of 10 = 10 tab.</span>
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-xs font-bold text-slate-600">Location</span>
-                  <select value={locationId} onChange={(e) => setLocationId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-                    {locations.filter((l) => l.isActive).map((l) => (
-                      <option key={l.id} value={l.id}>{l.name}</option>
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-extrabold uppercase text-slate-500">
+                {isEdit ? "Stock Qty & Expiry Correction" : "Opening Stock (optional)"}
+              </p>
+              {isEdit && loadingDetails && <span className="text-[11px] text-slate-400">Loading stock &amp; batches...</span>}
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-600">
+                  {isEdit ? `Stock Qty (${unit || "unit"})` : `Opening Qty (${unit || "unit"})`}
+                </span>
+                <input type="number" min="0" step={isDiscreteUnit(unit) ? "1" : "0.01"} value={initialStock} onChange={(e) => setInitialStock(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold" />
+                <span className="mt-1 block text-[11px] text-slate-500">
+                  {isEdit
+                    ? `Current at location: ${originalLocQty} ${unit || "unit"}. Updating records an audit correction.`
+                    : "Enter stock in the base unit, e.g. 1 strip of 10 = 10 tab."}
+                </span>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-600">Location</span>
+                <select
+                  value={locationId}
+                  onChange={(e) => (isEdit ? handleLocationChange(e.target.value) : setLocationId(e.target.value))}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                >
+                  {locations.filter((l) => l.isActive).map((l) => (
+                    <option key={l.id} value={l.id}>{l.name}</option>
+                  ))}
+                </select>
+              </label>
+
+              {isEdit && batchesAtLocation.length > 0 && (
+                <label className="block sm:col-span-2">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Select Batch to Edit Expiry / Qty</span>
+                  <select
+                    value={selectedBatchId}
+                    onChange={(e) => handleBatchSelect(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  >
+                    {batchesAtLocation.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.batchNumber} · Avail: {b.availableQuantity} {unit || "unit"} · Exp: {b.expiryDate || "No expiry"}
+                      </option>
                     ))}
+                    <option value="">+ Create new batch (when adding stock)</option>
                   </select>
                 </label>
-                {(Number(initialStock) > 0 && (trackBatch || trackExpiry)) && (
-                  <>
+              )}
+
+              {((isEdit && (selectedBatch || Number(initialStock) > originalLocQty || trackBatch || trackExpiry)) ||
+                (!isEdit && Number(initialStock) > 0 && (trackBatch || trackExpiry))) && (
+                <>
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-bold text-slate-600">
+                      Batch #{trackBatch || trackExpiry ? " *" : ""}
+                    </span>
+                    <input value={batchNumber} onChange={(e) => setBatchNumber(e.target.value)} placeholder="e.g. BATCH-01" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                  </label>
+                  {(trackExpiry || selectedBatch?.expiryDate || expiryDate) && (
                     <label className="block">
-                      <span className="mb-1 block text-xs font-bold text-slate-600">Batch # *</span>
-                      <input value={batchNumber} onChange={(e) => setBatchNumber(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
+                      <span className="mb-1 block text-xs font-bold text-slate-600">
+                        Expiry Date{trackExpiry ? " *" : ""}
+                      </span>
+                      <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
                     </label>
-                    {trackExpiry && (
-                      <label className="block">
-                        <span className="mb-1 block text-xs font-bold text-slate-600">Expiry Date *</span>
-                        <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
-                      </label>
-                    )}
-                  </>
-                )}
-              </div>
+                  )}
+                </>
+              )}
+
+              {isEdit && (
+                <label className="block sm:col-span-2">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Correction Reason (if changing Qty or Expiry)</span>
+                  <input
+                    value={stockReason}
+                    onChange={(e) => setStockReason(e.target.value)}
+                    placeholder="e.g. Wrong opening qty / expiry date entered earlier"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  />
+                </label>
+              )}
             </div>
-          )}
+          </div>
 
           <label className="block">
             <span className="mb-1 block text-xs font-bold text-slate-600">Description</span>
@@ -578,7 +738,7 @@ export function ProductFormModal({ product, categories = [], locations = [], onC
             disabled={saving}
             className="w-full cursor-pointer rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
           >
-            {saving ? "Saving..." : isEdit ? "Update Product" : "Create Product"}
+            {saving ? "Saving..." : isEdit ? "Update Product & Stock" : "Create Product"}
           </button>
         </form>
       </div>
@@ -862,6 +1022,84 @@ export function ReceivePOModal({ po, locations = [], onClose, onSaved }) {
           >
             {saving ? "Recording Inward..." : "Record Goods Receipt (Stock Inward)"}
           </button>
+        </form>
+      </div>
+    </Modal>
+  );
+}
+
+export function EditBatchModal({ batch, onClose, onSaved }) {
+  const [batchNumber, setBatchNumber] = useState(batch?.batchNumber || "");
+  const [manufacturingDate, setManufacturingDate] = useState(batch?.manufacturingDate || "");
+  const [expiryDate, setExpiryDate] = useState(batch?.expiryDate || "");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (!batchNumber.trim()) return setError("Batch number is required.");
+    if (manufacturingDate && expiryDate && expiryDate < manufacturingDate) {
+      return setError("Expiry date cannot be earlier than manufacturing date.");
+    }
+    setSaving(true);
+    try {
+      await inventoryApi.updateBatch(batch.id, {
+        batchNumber: batchNumber.trim(),
+        manufacturingDate: manufacturingDate || null,
+        expiryDate: expiryDate || null,
+        reason: reason.trim() || "Batch / expiry corrected by staff",
+      });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Failed to update batch."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} label="Edit Batch & Expiry">
+      <div className="overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900">Edit Batch &amp; Expiry</h3>
+            <p className="text-xs text-slate-500">
+              {batch.product?.name} · {batch.location?.name || "Main Store"} · Avail: <b>{batch.availableQuantity} {batch.product?.unit}</b>
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100">
+            <Icon name="x" className="h-4 w-4" />
+          </button>
+        </div>
+        <form onSubmit={submit} className="space-y-4 p-6">
+          {error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{error}</p>}
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Batch # *</span>
+            <input value={batchNumber} onChange={(e) => setBatchNumber(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-mono font-bold outline-none focus:border-indigo-400" />
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Manufacturing Date</span>
+              <input type="date" value={manufacturingDate} onChange={(e) => setManufacturingDate(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-400" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-slate-600">Expiry Date</span>
+              <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-400" />
+            </label>
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Correction Reason</span>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong expiry date entered" className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-400" />
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={onClose} className="cursor-pointer rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+            <button type="submit" disabled={saving} className="cursor-pointer rounded-xl bg-indigo-600 px-5 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">
+              {saving ? "Saving..." : "Save Batch"}
+            </button>
+          </div>
         </form>
       </div>
     </Modal>

@@ -49,7 +49,8 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
   const [invoiceDate, setInvoiceDate] = useState(() => dateKey(new Date()));
   const [department, setDepartment] = useState("Dental");
   const [doctorId, setDoctorId] = useState("");
-  const [discountPercent, setDiscountPercent] = useState("0");
+  const [discountType, setDiscountType] = useState("percent");
+  const [discountValue, setDiscountValue] = useState("0");
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState([]);
   const [pickerSearch, setPickerSearch] = useState("");
@@ -90,8 +91,14 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
   };
 
   const subtotal = round2(items.reduce((s, it) => s + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0));
-  const discPct = maxDisc > 0 ? Math.min(maxDisc, Math.max(0, Number(discountPercent || 0))) : 0;
-  const discAmt = round2((subtotal * discPct) / 100);
+  const maxAllowedAmt = round2((subtotal * maxDisc) / 100);
+  const rawDiscVal = maxDisc > 0 ? Math.max(0, Number(discountValue || 0)) : 0;
+  const discAmt =
+    discountType === "amount"
+      ? round2(Math.min(subtotal, rawDiscVal))
+      : round2((subtotal * Math.min(100, rawDiscVal)) / 100);
+  const discPct =
+    subtotal > 0 ? round2((discAmt / subtotal) * 100) : discountType === "percent" ? Math.min(100, rawDiscVal) : 0;
   const grandTotal = round2(Math.max(0, subtotal - discAmt));
   const payAmtNum = round2(Math.max(0, Number(paymentAmount || 0)));
 
@@ -109,6 +116,11 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
   const submitInvoice = async (withPayment) => {
     setErr("");
     if (!items.length) return setErr("Select at least one procedure.");
+    if (discAmt > maxAllowedAmt + 0.01) {
+      return setErr(
+        maxDisc === 0 ? "Discounts are disabled by Admin." : `Discount cannot exceed ${maxDisc}% (max ${formatMoney(maxAllowedAmt)}).`,
+      );
+    }
     if (withPayment) {
       if (payAmtNum <= 0) return setErr("Enter payment amount > ₹0.");
       if (payAmtNum > grandTotal + 0.01) return setErr(`Amount cannot exceed ${formatMoney(grandTotal)}.`);
@@ -129,7 +141,10 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
           quantity: Number(it.quantity || 1),
           unitPrice: Number(it.unitPrice || 0),
         })),
+        discountType,
+        discountValue: rawDiscVal,
         discountPercent: discPct,
+        discountAmount: discAmt,
         notes: notes.trim() || undefined,
         collectNow: withPayment,
         ...(withPayment
@@ -188,8 +203,36 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-bold text-slate-600">Discount % (Max {maxDisc}%)</label>
-            <input type="number" min="0" max={maxDisc} disabled={maxDisc === 0} value={discountPercent} onChange={(e) => setDiscountPercent(e.target.value)} className="w-full rounded-xl border bg-white px-2.5 py-1.5 text-sm disabled:bg-slate-100" />
+            <label className="mb-1 block text-xs font-bold text-slate-600">Discount (Max {maxDisc}%)</label>
+            <div className="flex">
+              <input
+                type="number"
+                min="0"
+                max={discountType === "percent" ? maxDisc : maxAllowedAmt || undefined}
+                step="any"
+                disabled={maxDisc === 0}
+                value={discountValue}
+                onChange={(e) => setDiscountValue(e.target.value)}
+                className="w-full min-w-0 rounded-l-xl border bg-white px-2.5 py-1.5 text-sm outline-none disabled:bg-slate-100"
+              />
+              <select
+                disabled={maxDisc === 0}
+                value={discountType}
+                onChange={(e) => {
+                  setDiscountType(e.target.value);
+                  setDiscountValue("0");
+                }}
+                className="cursor-pointer rounded-r-xl border border-l-0 bg-slate-100 px-2 py-1.5 text-sm font-bold text-slate-700 outline-none disabled:bg-slate-100"
+              >
+                <option value="percent">%</option>
+                <option value="amount">₹</option>
+              </select>
+            </div>
+            {discAmt > 0 && (
+              <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                -{formatMoney(discAmt)} ({discPct}%)
+              </p>
+            )}
           </div>
         </div>
 
@@ -200,7 +243,10 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
                 <div className="rounded-2xl border border-slate-200 divide-y divide-slate-100">
                   <div className="flex justify-between px-3 py-2 text-xs font-extrabold bg-slate-50">
                     <span>Items ({items.length})</span>
-                    <span>Grand Total: {formatMoney(grandTotal)}</span>
+                    <span>
+                      {discAmt > 0 ? `Subtotal ${formatMoney(subtotal)} − ${formatMoney(discAmt)} · ` : ""}
+                      Grand Total: {formatMoney(grandTotal)}
+                    </span>
                   </div>
                   {!items.length ? (
                     <p className="p-6 text-center text-xs text-slate-400">Pick procedures from the right panel or add custom item below.</p>

@@ -10,10 +10,15 @@ import { formatClock, workedMs } from "../../utils/attendance";
 const TITLES = {
   "/dashboard": ["Dashboard", "Overview"],
   "/hrms": ["HRMS", "Attendance calendar"],
+  "/inventory": ["Clinic Inventory", "Stock & batches"],
+  "/sell": ["Sell Products", "Point of sale"],
+  "/appointments": ["Appointments", "Front desk"],
+  "/consultations": ["Consultations", "OPD & fees"],
+  "/patients": ["Patients", "Directory & billing"],
 };
 
 export default function Topbar({ onMenu }) {
-  const { user, todayRecord, punchOut } = useApp();
+  const { user, branches = [], activeBranch, activeBranchId, selectBranch, todayRecord, punchOut } = useApp();
   const { pathname } = useLocation();
   const now = useNow();
   const [outOpen, setOutOpen] = useState(false);
@@ -40,6 +45,34 @@ export default function Topbar({ onMenu }) {
         </div>
 
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
+          {branches.length > 1 ? (
+            <div className="flex items-center gap-1.5 rounded-2xl border border-teal-200 bg-teal-50/80 px-2.5 py-1 text-xs font-extrabold text-teal-800">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-teal-500" />
+              <select
+                value={activeBranchId}
+                onChange={(e) => selectBranch(e.target.value)}
+                title="Switch active clinic branch"
+                className="max-w-[155px] cursor-pointer bg-transparent py-0.5 text-xs font-extrabold text-teal-900 outline-none sm:max-w-[200px]"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            activeBranch?.name && (
+              <div
+                className="hidden items-center gap-1.5 rounded-2xl border border-teal-200 bg-teal-50/80 px-3 py-1.5 text-xs font-extrabold text-teal-800 md:flex"
+                title={`Assigned Clinic Branch: ${activeBranch.name}`}
+              >
+                <span className="h-2 w-2 rounded-full bg-teal-500" />
+                <span className="max-w-[180px] truncate">{activeBranch.name}</span>
+              </div>
+            )
+          )}
+
           <div className="hidden items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2 md:flex">
             <Icon name="clock" className="h-4 w-4 text-indigo-500" />
             <span className="text-sm font-bold tabular-nums text-slate-800">
@@ -74,7 +107,9 @@ export default function Topbar({ onMenu }) {
             <Avatar user={user} photo={todayRecord?.selfie} size={38} />
             <div className="hidden leading-tight xl:block">
               <p className="text-sm font-bold text-slate-900">{user.name}</p>
-              <p className="text-[11px] text-slate-400">{user.designation || "Employee"}</p>
+              <p className="text-[11px] text-slate-400">
+                {[activeBranch?.code || activeBranch?.name, user.designation || "Employee"].filter(Boolean).join(" · ")}
+              </p>
             </div>
           </div>
         </div>

@@ -8,6 +8,7 @@ import { ErrorState, Spinner } from "../components/Loader";
 import {
   CategoryFormModal,
   DiscrepancyModal,
+  EditBatchModal,
   ProductFormModal,
   ReceivePOModal,
   TransferModal,
@@ -205,6 +206,8 @@ export default function Inventory() {
   const [poList, setPoList] = useState([]);
   const [grnList, setGrnList] = useState([]);
   const [dscList, setDscList] = useState([]);
+  const [trashedList, setTrashedList] = useState([]);
+  const [restoringId, setRestoringId] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -216,6 +219,10 @@ export default function Inventory() {
   const [showCatModal, setShowCatModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [receivePo, setReceivePo] = useState(null);
+  const [editBatch, setEditBatch] = useState(null);
+  const [trashTarget, setTrashTarget] = useState(null);
+  const [trashBusy, setTrashBusy] = useState(false);
+  const [trashErr, setTrashErr] = useState("");
 
   useEffect(() => {
     const id = window.setTimeout(() => setQuery(q.trim()), 300);
@@ -234,6 +241,7 @@ export default function Inventory() {
     if (isManager) {
       reqs.push(inventoryApi.purchaseOrders({ limit: 30 }));
       reqs.push(inventoryApi.goodsReceipts({ limit: 20 }));
+      reqs.push(inventoryApi.products({ status: "inactive", q: query || undefined, limit: 100 }));
     }
 
     const res = await Promise.all(reqs);
@@ -246,6 +254,7 @@ export default function Inventory() {
       discrepancies: res[5].items || [],
       pos: isManager ? res[6]?.items || [] : [],
       grns: isManager ? res[7]?.items || [] : [],
+      trashed: isManager ? res[8]?.items || [] : [],
     };
   }, [query, category, stockStatus, batchStatus, isManager]);
 
@@ -259,6 +268,7 @@ export default function Inventory() {
         setDscList(res.discrepancies);
         setPoList(res.pos);
         setGrnList(res.grns);
+        setTrashedList(res.trashed);
         setError("");
       })
       .catch((err) => {
@@ -292,6 +302,7 @@ export default function Inventory() {
     { key: "batches", label: "Batches & Expiry" },
     ...(isManager ? [{ key: "inward", label: `Receive PO (${poList.length})` }] : []),
     { key: "discrepancies", label: openDscCount > 0 ? `Discrepancies (${openDscCount})` : "Discrepancies" },
+    ...(isManager ? [{ key: "trash", label: `Trash (${trashedList.length})` }] : []),
   ];
 
   return (
@@ -467,6 +478,27 @@ export default function Inventory() {
                                       Edit
                                     </button>
                                   )}
+                                  {isManager && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setTrashErr("");
+                                        setTrashTarget(p);
+                                      }}
+                                      className={`cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+                                        Number(p.currentStock ?? 0) <= 0
+                                          ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                          : "border border-slate-200 text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                                      }`}
+                                      title={
+                                        Number(p.currentStock ?? 0) <= 0
+                                          ? "Move zero-stock product to Trash"
+                                          : "Stock must be 0 before moving to Trash"
+                                      }
+                                    >
+                                      Trash
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setDiscrepancyProduct(p)}
@@ -580,19 +612,28 @@ export default function Inventory() {
                           </td>
                           {isManager && (
                             <td className="px-4 py-3 text-right">
-                              {b.availableQuantity > 0 && (
+                              <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => toggleBatchStatus(b)}
-                                  className={`cursor-pointer rounded-xl px-3 py-1 text-xs font-bold ${
-                                    b.status === "quarantined"
-                                      ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                      : "bg-amber-50 text-amber-800 hover:bg-amber-100"
-                                  }`}
+                                  onClick={() => setEditBatch(b)}
+                                  className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
                                 >
-                                  {b.status === "quarantined" ? "Release" : "Quarantine"}
+                                  Edit
                                 </button>
-                              )}
+                                {b.availableQuantity > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleBatchStatus(b)}
+                                    className={`cursor-pointer rounded-xl px-3 py-1 text-xs font-bold ${
+                                      b.status === "quarantined"
+                                        ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                        : "bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                    }`}
+                                  >
+                                    {b.status === "quarantined" ? "Release" : "Quarantine"}
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -723,6 +764,84 @@ export default function Inventory() {
               )}
             </section>
           )}
+
+          {tab === "trash" && isManager && (
+            <section className="card overflow-hidden">
+              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">Trashed Products ({trashedList.length})</h2>
+                  <p className="text-xs text-slate-500">
+                    Trashed items are hidden from active Stock &amp; POS billing. You can Restore products here; only Admin can permanently delete from Trash.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    placeholder="Search trashed products…"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-400 focus:bg-white"
+                  />
+                </div>
+              </header>
+
+              {!trashedList.length ? (
+                <div className="py-12 text-center text-sm text-slate-500">No trashed products in this branch.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="px-4 py-3">Product</th>
+                        <th className="px-4 py-3">Code</th>
+                        <th className="px-4 py-3">Category</th>
+                        <th className="px-4 py-3 text-right">MRP</th>
+                        <th className="px-4 py-3 text-right">Stock</th>
+                        <th className="px-4 py-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {trashedList.map((p) => (
+                        <tr key={p.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-slate-800">{p.name}</p>
+                            {p.brand && <p className="text-xs text-slate-400">{p.brand}</p>}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs font-bold text-indigo-700">{p.productCode}</td>
+                          <td className="px-4 py-3 text-xs text-slate-600">{p.category?.name || "—"}</td>
+                          <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-700">₹{p.sellingPrice}</td>
+                          <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-600">
+                            {p.currentStock ?? 0} {p.unit}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              disabled={restoringId === p.id}
+                              onClick={async () => {
+                                setRestoringId(p.id);
+                                setError("");
+                                try {
+                                  await inventoryApi.restoreProduct(p.id);
+                                  setReloadKey((k) => k + 1);
+                                } catch (e) {
+                                  setError(errorMessage(e, "Failed to restore product."));
+                                } finally {
+                                  setRestoringId("");
+                                }
+                              }}
+                              className="cursor-pointer rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              {restoringId === p.id ? "Restoring..." : "Restore"}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
         </>
       )}
 
@@ -774,6 +893,74 @@ export default function Inventory() {
           onClose={() => setReceivePo(null)}
           onSaved={() => setReloadKey((k) => k + 1)}
         />
+      )}
+      {editBatch && (
+        <EditBatchModal
+          batch={editBatch}
+          onClose={() => setEditBatch(null)}
+          onSaved={() => setReloadKey((k) => k + 1)}
+        />
+      )}
+      {trashTarget && (
+        <Modal open onClose={() => setTrashTarget(null)} label="Move Product to Trash">
+          <div className="rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-extrabold text-slate-900">
+              {Number(trashTarget.currentStock ?? 0) > 0 ? "Cannot Move to Trash Yet" : "Move to Trash?"}
+            </h3>
+            {Number(trashTarget.currentStock ?? 0) > 0 ? (
+              <div className="space-y-2 text-sm text-slate-600">
+                <p>
+                  <b>{trashTarget.name}</b> ({trashTarget.productCode}) still has{" "}
+                  <b className="text-rose-600">
+                    {trashTarget.currentStock} {trashTarget.unit}
+                  </b>{" "}
+                  available in stock.
+                </p>
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Stock must reach <b>0</b> first (via <b>Log Usage</b>, POS sale, or Admin stock adjustment) before an employee can move this item to Trash.
+                </p>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-600">
+                Move <b>{trashTarget.name}</b> ({trashTarget.productCode}) to Trash? It will be hidden from active clinic inventory &amp; POS billing while preserving historical sales/logs. You can Restore it later; only Admin can permanently delete from Trash.
+              </p>
+            )}
+            {trashErr && (
+              <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{trashErr}</div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setTrashTarget(null)}
+                className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                {Number(trashTarget.currentStock ?? 0) > 0 ? "Close" : "Cancel"}
+              </button>
+              {Number(trashTarget.currentStock ?? 0) <= 0 && (
+                <button
+                  type="button"
+                  disabled={trashBusy}
+                  onClick={async () => {
+                    setTrashBusy(true);
+                    setTrashErr("");
+                    try {
+                      await inventoryApi.deleteProduct(trashTarget.id);
+                      setTrashTarget(null);
+                      setReloadKey((k) => k + 1);
+                    } catch (e) {
+                      setTrashErr(errorMessage(e, "Failed to move product to Trash."));
+                    } finally {
+                      setTrashBusy(false);
+                    }
+                  }}
+                  className="cursor-pointer rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {trashBusy ? "Moving..." : "Move to Trash"}
+                </button>
+              )}
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

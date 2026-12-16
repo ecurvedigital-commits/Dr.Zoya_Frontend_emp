@@ -4,36 +4,144 @@ import { inventoryApi } from "../api/services";
 import { errorMessage } from "../api/axios";
 import Icon from "../components/Icon";
 import Modal from "../components/Modal";
+import PatientAutoSuggestInputs from "../components/PatientAutoSuggestInputs";
 import { ErrorState, Spinner } from "../components/Loader";
 import { formatMoney, formatTime } from "../utils/attendance";
+import { printSaleReceipt } from "../utils/salePrint";
 
 const PAYMENT_METHODS = [
-  { key: "upi_qr", label: "UPI / Dynamic QR" },
+  { key: "upi_qr", label: "UPI / QR" },
   { key: "cash", label: "Cash" },
   { key: "card", label: "Card" },
+  { key: "split", label: "Split Pay" },
 ];
 
-const PAY_LABEL = { upi_qr: "UPI / QR", cash: "Cash", card: "Card" };
+const PAY_LABEL = { upi_qr: "UPI / QR", cash: "Cash", card: "Card", split: "Split Pay" };
 
 const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 const isDiscreteUnit = (unit) => ["tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules"].includes(String(unit || "").trim().toLowerCase());
 
-function ReceiptModal({ sale, onClose }) {
+function ReceiptModal({ sale, onClose, onCustomerSaved }) {
+  const [editingCustomer, setEditingCustomer] = useState(false);
+  const [cName, setCName] = useState(() => sale?.patientName || "");
+  const [cPhone, setCPhone] = useState(() => sale?.patientPhone || "");
+  const [cPatId, setCPatId] = useState(() => sale?.patientId || null);
+  const [cPatCode, setCPatCode] = useState(() => sale?.patientCode || null);
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [custErr, setCustErr] = useState("");
+  const [printingReceipt, setPrintingReceipt] = useState(false);
+
   if (!sale) return null;
+  const split = sale.paymentSplit || {};
+
+  const saveCustomer = async (e) => {
+    e.preventDefault();
+    setSavingCustomer(true);
+    setCustErr("");
+    try {
+      const res = await inventoryApi.updateSaleCustomer(sale.id, {
+        patientId: cPatId || null,
+        patientCode: cPatCode || null,
+        patientName: cName.trim() || null,
+        patientPhone: cPhone.trim() || null,
+      });
+      onCustomerSaved?.(res.sale);
+      setEditingCustomer(false);
+    } catch (err) {
+      setCustErr(errorMessage(err, "Could not update patient details."));
+    } finally {
+      setSavingCustomer(false);
+    }
+  };
+
   return (
-    <Modal open onClose={onClose} label="Sale Completed">
-      <div className="overflow-hidden rounded-3xl bg-white shadow-2xl">
+    <Modal open onClose={onClose} label="Sale Receipt">
+      <div className="max-h-[90vh] overflow-y-auto rounded-3xl bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-100 bg-emerald-50/70 px-6 py-5">
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">Sale Recorded</p>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">Sale Receipt</p>
             <h3 className="mt-0.5 font-mono text-xl font-extrabold text-slate-900">{sale.saleNumber}</h3>
-            <p className="text-xs text-slate-500">Payment: {PAY_LABEL[sale.paymentMethod] || sale.paymentMethod}</p>
+            <p className="text-xs text-slate-500">
+              Payment: {PAY_LABEL[sale.paymentMethod] || sale.paymentMethod}
+              {sale.paymentMethod === "split" && (
+                <>
+                  {" ("}
+                  {[
+                    Number(split.cash) > 0 && `Cash ${formatMoney(split.cash)}`,
+                    Number(split.upi_qr) > 0 && `UPI ${formatMoney(split.upi_qr)}`,
+                    Number(split.card) > 0 && `Card ${formatMoney(split.card)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" + ")}
+                  {")"}
+                </>
+              )}
+            </p>
           </div>
           <button type="button" onClick={onClose} className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-white">
             <Icon name="x" className="h-4 w-4" />
           </button>
         </div>
         <div className="space-y-4 p-6">
+          <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-3.5">
+            {!editingCustomer ? (
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Patient / Customer</p>
+                  <p className="text-sm font-bold text-slate-800">{sale.patientName || "Walk-in Customer"}</p>
+                  {sale.patientPhone && <p className="text-xs text-slate-500">{sale.patientPhone}</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCName(sale.patientName || "");
+                    setCPhone(sale.patientPhone || "");
+                    setCPatId(sale.patientId || null);
+                    setCPatCode(sale.patientCode || null);
+                    setEditingCustomer(true);
+                  }}
+                  className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+                >
+                  {sale.patientName ? "Edit Patient" : "+ Add Patient Info"}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={saveCustomer} className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-extrabold text-slate-700">Update Patient Name &amp; Phone</p>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCustomer(false)}
+                    className="cursor-pointer text-xs font-semibold text-slate-400 hover:text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                {custErr && <p className="text-xs font-semibold text-rose-600">{custErr}</p>}
+                <PatientAutoSuggestInputs
+                  compact
+                  patientName={cName}
+                  patientPhone={cPhone}
+                  patientCode={cPatCode}
+                  fetchSuggestions={(term) => inventoryApi.salesPatients(term)}
+                  onChange={({ patientName: n, patientPhone: p, patientId: pid, patientCode: pcode }) => {
+                    setCName(n);
+                    setCPhone(p);
+                    setCPatId(pid);
+                    setCPatCode(pcode);
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={savingCustomer}
+                  className="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {savingCustomer ? "Saving…" : "Save Patient Details"}
+                </button>
+              </form>
+            )}
+          </div>
+
           <div className="divide-y divide-slate-100 rounded-2xl border border-slate-100">
             {sale.items.map((it) => (
               <div key={it.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
@@ -58,9 +166,27 @@ function ReceiptModal({ sale, onClose }) {
               Inclusive of all taxes{sale.taxTotal > 0 ? ` (incl. GST ${formatMoney(sale.taxTotal)})` : ""}
             </p>
           </div>
-          <button type="button" onClick={onClose} className="w-full cursor-pointer rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700">
-            Done
-          </button>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={printingReceipt}
+              onClick={async () => {
+                setPrintingReceipt(true);
+                try {
+                  await printSaleReceipt(sale);
+                } finally {
+                  setPrintingReceipt(false);
+                }
+              }}
+              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-indigo-200 bg-indigo-50 py-3 text-sm font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+            >
+              <Icon name="printer" className="h-4 w-4" />
+              {printingReceipt ? "Preparing Print…" : "Print Receipt"}
+            </button>
+            <button type="button" onClick={onClose} className="cursor-pointer rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700">
+              Done
+            </button>
+          </div>
         </div>
       </div>
     </Modal>
@@ -80,10 +206,16 @@ export default function SellProducts() {
   // Cart & checkout state
   const [cart, setCart] = useState([]); // [{ product, quantity }]
   const [locationId, setLocationId] = useState("");
+  const [patientId, setPatientId] = useState(null);
+  const [patientCode, setPatientCode] = useState(null);
   const [patientName, setPatientName] = useState("");
   const [patientPhone, setPatientPhone] = useState("");
-  const [discountPercent, setDiscountPercent] = useState("0");
+  const [discountType, setDiscountType] = useState("percent");
+  const [discountValue, setDiscountValue] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState("upi_qr");
+  const [splitCash, setSplitCash] = useState("");
+  const [splitUpi, setSplitUpi] = useState("");
+  const [splitCard, setSplitCard] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [notes, setNotes] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState("");
@@ -143,15 +275,20 @@ export default function SellProducts() {
   const maxDisc = config?.allowDiscount ? Number(config.maxDiscountPercent || 0) : 0;
 
   const totals = useMemo(() => {
-    const rawDisc = Number(discountPercent || 0);
-    const discPct = Math.max(0, Math.min(maxDisc, Number.isNaN(rawDisc) ? 0 : rawDisc));
     const lines = cart.map(({ product, quantity }) => ({
       product,
       quantity,
       lineSub: round2(quantity * Number(product.sellingPrice || 0)),
     }));
     const subtotal = round2(lines.reduce((sum, l) => sum + l.lineSub, 0));
-    const discountAmount = round2((subtotal * discPct) / 100);
+    const maxAllowedAmt = round2((subtotal * maxDisc) / 100);
+    const rawVal = maxDisc > 0 ? Math.max(0, Number(discountValue || 0) || 0) : 0;
+    const rawAmt =
+      discountType === "amount"
+        ? round2(Math.min(subtotal, rawVal))
+        : round2((subtotal * Math.min(100, rawVal)) / 100);
+    const discountAmount = Math.min(rawAmt, maxAllowedAmt);
+    const discPct = subtotal > 0 ? round2((discountAmount / subtotal) * 100) : discountType === "percent" ? Math.min(maxDisc, rawVal) : 0;
     const grandTotal = round2(Math.max(0, subtotal - discountAmount));
     const factor = subtotal > 0 ? grandTotal / subtotal : 1;
     const taxTotal = round2(
@@ -161,19 +298,34 @@ export default function SellProducts() {
         return sum + (tp > 0 ? round2(net - net / (1 + tp / 100)) : 0);
       }, 0),
     );
-    return { subtotal, discPct, discountAmount, taxTotal, grandTotal };
-  }, [cart, discountPercent, maxDisc]);
+    return { subtotal, maxAllowedAmt, rawAmt, discPct, discountAmount, taxTotal, grandTotal };
+  }, [cart, discountType, discountValue, maxDisc]);
+
+  const splitCashNum = totals.grandTotal > 0 ? round2(Math.max(0, Number(splitCash || 0) || 0)) : 0;
+  const splitUpiNum = totals.grandTotal > 0 ? round2(Math.max(0, Number(splitUpi || 0) || 0)) : 0;
+  const splitCardNum = totals.grandTotal > 0 ? round2(Math.max(0, Number(splitCard || 0) || 0)) : 0;
+  const splitAssignedTotal = round2(splitCashNum + splitUpiNum + splitCardNum);
+  const splitRemaining = round2(totals.grandTotal - splitAssignedTotal);
+  const isSplitMatched =
+    paymentMethod !== "split" || (totals.grandTotal > 0 && Math.abs(splitRemaining) <= 0.01);
+  const upiDueAmount = !(totals.grandTotal > 0)
+    ? 0
+    : paymentMethod === "upi_qr"
+      ? totals.grandTotal
+      : paymentMethod === "split" && isSplitMatched && splitUpiNum > 0
+        ? splitUpiNum
+        : 0;
 
   // Dynamic UPI QR generation whenever amount or payment method changes
   useEffect(() => {
-    if (paymentMethod !== "upi_qr" || !config?.upiConfigured || !(totals.grandTotal > 0)) {
+    if (!(upiDueAmount > 0) || !config?.upiConfigured) {
       return;
     }
     let cancelled = false;
     const uri = `upi://pay?${new URLSearchParams({
       pa: config.upiId,
       pn: config.upiMerchantName || "Clinic",
-      am: totals.grandTotal.toFixed(2),
+      am: upiDueAmount.toFixed(2),
       cu: "INR",
       tn: patientName.trim() ? `Sale - ${patientName.trim()}` : "Clinic Product Sale",
     }).toString()}`;
@@ -185,7 +337,7 @@ export default function SellProducts() {
     return () => {
       cancelled = true;
     };
-  }, [paymentMethod, config?.upiConfigured, config?.upiId, config?.upiMerchantName, totals.grandTotal, patientName]);
+  }, [upiDueAmount, config?.upiConfigured, config?.upiId, config?.upiMerchantName, patientName]);
 
   const addToCart = (product) => {
     const maxAvail = product.sellableStock ?? product.currentStock ?? 0;
@@ -223,12 +375,26 @@ export default function SellProducts() {
   const submitSale = async (e) => {
     e.preventDefault();
     if (!cart.length) return setSubmitErr("Add at least one product to sell.");
-    const reqDisc = Number(discountPercent || 0);
-    if (reqDisc < 0 || reqDisc > maxDisc) {
-      return setSubmitErr(maxDisc === 0 ? "Discounts are disabled by the admin." : `Discount cannot exceed ${maxDisc}%.`);
+    const reqVal = Number(discountValue || 0);
+    if (reqVal < 0 || totals.rawAmt > totals.maxAllowedAmt + 0.01) {
+      return setSubmitErr(
+        maxDisc === 0
+          ? "Discounts are disabled by the admin."
+          : `Discount cannot exceed ${maxDisc}% (max ${formatMoney(totals.maxAllowedAmt)}).`,
+      );
     }
     if (paymentMethod === "upi_qr" && !config?.upiConfigured) {
       return setSubmitErr("Clinic UPI ID is not configured in Admin Settings. Choose Cash/Card or ask Admin.");
+    }
+    if (paymentMethod === "split") {
+      if (Math.abs(splitAssignedTotal - totals.grandTotal) > 0.01) {
+        return setSubmitErr(
+          `Split amounts (${formatMoney(splitAssignedTotal)}) must match Payable Total (${formatMoney(totals.grandTotal)}).`,
+        );
+      }
+      if (splitUpiNum > 0 && !config?.upiConfigured) {
+        return setSubmitErr("Clinic UPI ID is not configured for the UPI split portion.");
+      }
     }
 
     setSubmitting(true);
@@ -236,20 +402,33 @@ export default function SellProducts() {
     try {
       const res = await inventoryApi.createSale({
         locationId: locationId || undefined,
+        patientId: patientId || undefined,
+        patientCode: patientCode || undefined,
         patientName: patientName.trim() || undefined,
         patientPhone: patientPhone.trim() || undefined,
         paymentMethod,
+        ...(paymentMethod === "split"
+          ? { paymentSplit: { cash: splitCashNum, upi_qr: splitUpiNum, card: splitCardNum } }
+          : {}),
         paymentReference: paymentReference.trim() || undefined,
-        discountPercent: reqDisc,
+        discountType,
+        discountValue: maxDisc > 0 ? reqVal : 0,
+        discountPercent: totals.discPct,
+        discountAmount: totals.discountAmount,
         notes: notes.trim() || undefined,
         idempotencyKey: idemKey,
         items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity })),
       });
       setCompletedSale(res.sale);
       setCart([]);
+      setPatientId(null);
+      setPatientCode(null);
       setPatientName("");
       setPatientPhone("");
-      setDiscountPercent("0");
+      setDiscountValue("0");
+      setSplitCash("");
+      setSplitUpi("");
+      setSplitCard("");
       setPaymentReference("");
       setNotes("");
       setIdemKey(crypto.randomUUID ? `sale-${crypto.randomUUID()}` : `sale-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -354,7 +533,7 @@ export default function SellProducts() {
           <h2 className="text-base font-extrabold text-slate-900">Checkout &amp; Payment</h2>
           <p className="text-xs text-slate-400">Tracked under your account &amp; visible to Admin</p>
 
-          <form onSubmit={submitSale} className="mt-4 space-y-4">
+          <form onSubmit={submitSale} noValidate className="mt-4 space-y-4">
             {submitErr && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
                 {submitErr}
@@ -391,26 +570,18 @@ export default function SellProducts() {
               </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block">
-                <span className="mb-1 block text-xs font-bold text-slate-600">Patient Name</span>
-                <input
-                  value={patientName}
-                  onChange={(e) => setPatientName(e.target.value)}
-                  placeholder="Optional / Walk-in"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-xs font-bold text-slate-600">Patient Phone</span>
-                <input
-                  value={patientPhone}
-                  onChange={(e) => setPatientPhone(e.target.value)}
-                  placeholder="Optional"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400"
-                />
-              </label>
-            </div>
+            <PatientAutoSuggestInputs
+              patientName={patientName}
+              patientPhone={patientPhone}
+              patientCode={patientCode}
+              fetchSuggestions={(term) => inventoryApi.salesPatients(term)}
+              onChange={({ patientName: n, patientPhone: p, patientId: pid, patientCode: pcode }) => {
+                setPatientName(n);
+                setPatientPhone(p);
+                setPatientId(pid);
+                setPatientCode(pcode);
+              }}
+            />
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
@@ -427,18 +598,32 @@ export default function SellProducts() {
               </label>
               <label className="block">
                 <span className="mb-1 block text-xs font-bold text-slate-600">
-                  Discount % {maxDisc > 0 ? `(Max ${maxDisc}%)` : "(Admin Locked)"}
+                  Discount {maxDisc > 0 ? `(Max ${maxDisc}%)` : "(Admin Locked)"}
                 </span>
-                <input
-                  type="number"
-                  min="0"
-                  max={maxDisc}
-                  step="0.5"
-                  value={maxDisc > 0 ? discountPercent : "0"}
-                  disabled={maxDisc <= 0}
-                  onChange={(e) => setDiscountPercent(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400 disabled:bg-slate-50 disabled:text-slate-400"
-                />
+                <div className="flex">
+                  <input
+                    type="number"
+                    min="0"
+                    max={discountType === "percent" ? maxDisc : totals.maxAllowedAmt || undefined}
+                    step="any"
+                    value={maxDisc > 0 ? discountValue : "0"}
+                    disabled={maxDisc <= 0}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                    className="w-full min-w-0 rounded-l-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400 disabled:bg-slate-50 disabled:text-slate-400"
+                  />
+                  <select
+                    disabled={maxDisc <= 0}
+                    value={discountType}
+                    onChange={(e) => {
+                      setDiscountType(e.target.value);
+                      setDiscountValue("0");
+                    }}
+                    className="cursor-pointer rounded-r-xl border border-l-0 border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-bold text-slate-700 outline-none focus:border-indigo-400 disabled:bg-slate-50 disabled:text-slate-400"
+                  >
+                    <option value="percent">%</option>
+                    <option value="amount">₹</option>
+                  </select>
+                </div>
               </label>
             </div>
 
@@ -460,7 +645,7 @@ export default function SellProducts() {
             {/* Payment Method */}
             <div>
               <span className="mb-1.5 block text-xs font-bold text-slate-600">Payment Method *</span>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {PAYMENT_METHODS.map((pm) => (
                   <button
                     key={pm.key}
@@ -478,31 +663,149 @@ export default function SellProducts() {
               </div>
             </div>
 
+            {/* Split Payment Breakdown Inputs */}
+            {paymentMethod === "split" && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-3.5 space-y-3">
+                {!(totals.grandTotal > 0) ? (
+                  <p className="text-xs font-semibold text-amber-800">
+                    Add products from the left first to split payment amounts across Cash, UPI &amp; Card.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                        Split Payment (Bill: {formatMoney(totals.grandTotal)})
+                      </span>
+                      <span
+                        className={`text-xs font-bold tabular-nums ${
+                          Math.abs(splitRemaining) <= 0.01 ? "text-emerald-700" : "text-rose-600"
+                        }`}
+                      >
+                        {Math.abs(splitRemaining) <= 0.01
+                          ? `Matched ${formatMoney(totals.grandTotal)}`
+                          : splitRemaining > 0
+                            ? `Remaining: ${formatMoney(splitRemaining)}`
+                            : `Over by: ${formatMoney(Math.abs(splitRemaining))}`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-bold text-slate-600">Cash (₹)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max={totals.grandTotal}
+                          step="any"
+                          value={splitCash}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === "") return setSplitCash("");
+                            const n = Number(val);
+                            if (!Number.isNaN(n)) setSplitCash(String(Math.min(totals.grandTotal, Math.max(0, n))));
+                          }}
+                          placeholder="0"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm font-bold outline-none focus:border-indigo-400"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-bold text-slate-600">UPI / QR (₹)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max={totals.grandTotal}
+                          step="any"
+                          value={splitUpi}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === "") return setSplitUpi("");
+                            const n = Number(val);
+                            if (!Number.isNaN(n)) setSplitUpi(String(Math.min(totals.grandTotal, Math.max(0, n))));
+                          }}
+                          placeholder="0"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm font-bold outline-none focus:border-indigo-400"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-bold text-slate-600">Card (₹)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max={totals.grandTotal}
+                          step="any"
+                          value={splitCard}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === "") return setSplitCard("");
+                            const n = Number(val);
+                            if (!Number.isNaN(n)) setSplitCard(String(Math.min(totals.grandTotal, Math.max(0, n))));
+                          }}
+                          placeholder="0"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm font-bold outline-none focus:border-indigo-400"
+                        />
+                      </label>
+                    </div>
+                    {splitRemaining > 0.01 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-semibold text-slate-500">Quick fill remaining ({formatMoney(splitRemaining)}):</span>
+                        <button
+                          type="button"
+                          onClick={() => setSplitUpi(String(round2(splitUpiNum + splitRemaining)))}
+                          className="cursor-pointer rounded-lg bg-indigo-100 px-2 py-0.5 font-bold text-indigo-700 hover:bg-indigo-200"
+                        >
+                          → UPI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSplitCash(String(round2(splitCashNum + splitRemaining)))}
+                          className="cursor-pointer rounded-lg bg-emerald-100 px-2 py-0.5 font-bold text-emerald-700 hover:bg-emerald-200"
+                        >
+                          → Cash
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSplitCard(String(round2(splitCardNum + splitRemaining)))}
+                          className="cursor-pointer rounded-lg bg-sky-100 px-2 py-0.5 font-bold text-sky-700 hover:bg-sky-200"
+                        >
+                          → Card
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Dynamic UPI QR Box */}
-            {paymentMethod === "upi_qr" && (
+            {(paymentMethod === "upi_qr" || (paymentMethod === "split" && totals.grandTotal > 0 && splitUpiNum > 0)) && (
               <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 text-center">
                 {!config?.upiConfigured ? (
                   <p className="text-xs font-semibold text-rose-600">
                     Clinic UPI ID is not configured in Admin Settings. Please ask Admin to add a UPI ID or collect Cash/Card.
                   </p>
-                ) : totals.grandTotal <= 0 ? (
+                ) : paymentMethod === "split" && !isSplitMatched ? (
+                  <p className="text-xs font-semibold text-amber-800">
+                    Split total must equal Payable Total ({formatMoney(totals.grandTotal)}) to generate the exact UPI QR code.
+                  </p>
+                ) : !(upiDueAmount > 0) ? (
                   <p className="text-xs text-indigo-700">Add products above to generate the exact-amount Dynamic UPI QR code.</p>
                 ) : (
                   <div className="flex flex-col items-center">
                     {qrDataUrl && (
                       <img src={qrDataUrl} alt="Dynamic UPI QR Code" className="h-44 w-44 rounded-2xl bg-white p-2 shadow-md" />
                     )}
-                    <p className="mt-2 text-sm font-extrabold text-slate-900">Scan to Pay {formatMoney(totals.grandTotal)}</p>
+                    <p className="mt-2 text-sm font-extrabold text-slate-900">
+                      Scan to Pay {formatMoney(upiDueAmount)}{paymentMethod === "split" ? " (UPI Share)" : ""}
+                    </p>
                     <p className="text-xs text-slate-500">{config.upiMerchantName} · {config.upiId}</p>
                   </div>
                 )}
               </div>
             )}
 
-            {(paymentMethod === "upi_qr" || paymentMethod === "card") && (
+            {totals.grandTotal > 0 && (paymentMethod === "upi_qr" || paymentMethod === "card" || (paymentMethod === "split" && (splitUpiNum > 0 || splitCardNum > 0))) && (
               <label className="block">
                 <span className="mb-1 block text-xs font-bold text-slate-600">
-                  {paymentMethod === "upi_qr" ? "UPI Transaction / UTR Ref (optional)" : "Card Auth / Slip Ref (optional)"}
+                  {paymentMethod === "card" ? "Card Auth / Slip Ref (optional)" : "UPI Transaction / UTR Ref (optional)"}
                 </span>
                 <input
                   value={paymentReference}
@@ -543,19 +846,72 @@ export default function SellProducts() {
                   <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3 text-right">Total</th>
                   <th className="px-4 py-3 text-right">Time</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.mySales.map((s) => (
-                  <tr key={s.id}>
+                  <tr key={s.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-mono text-xs font-bold text-indigo-700">{s.saleNumber}</td>
                     <td className="px-4 py-3 text-xs text-slate-700">
-                      {s.items.map((i) => `${i.productName} × ${i.quantity}`).join(", ")}
+                      {s.items.map((i) => (
+                        <div key={i.id}>
+                          <span className="font-semibold text-slate-800">{i.productName}</span> × {i.quantity}{" "}
+                          <span className="text-slate-400">({formatMoney(i.lineTotal)})</span>
+                        </div>
+                      ))}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{s.patientName || "Walk-in"}</td>
-                    <td className="px-4 py-3 text-xs font-bold text-slate-700">{PAY_LABEL[s.paymentMethod] || s.paymentMethod}</td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      <p className="font-semibold text-slate-800">{s.patientName || "Walk-in"}</p>
+                      {s.patientPhone && <p className="text-[11px] text-slate-400">{s.patientPhone}</p>}
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {s.paymentMethod === "split" && s.paymentSplit ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {Number(s.paymentSplit.cash) > 0 && (
+                            <span className="rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                              Cash {formatMoney(s.paymentSplit.cash)}
+                            </span>
+                          )}
+                          {Number(s.paymentSplit.upi_qr) > 0 && (
+                            <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200">
+                              UPI {formatMoney(s.paymentSplit.upi_qr)}
+                            </span>
+                          )}
+                          {Number(s.paymentSplit.card) > 0 && (
+                            <span className="rounded-lg bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700 ring-1 ring-sky-200">
+                              Card {formatMoney(s.paymentSplit.card)}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="font-bold text-slate-700">
+                          {PAY_LABEL[s.paymentMethod] || s.paymentMethod} ({formatMoney(s.grandTotal)})
+                        </span>
+                      )}
+                      {s.paymentReference && <p className="mt-0.5 font-mono text-[11px] text-slate-400">Ref: {s.paymentReference}</p>}
+                    </td>
                     <td className="px-4 py-3 text-right font-extrabold tabular-nums text-emerald-700">{formatMoney(s.grandTotal)}</td>
                     <td className="px-4 py-3 text-right text-xs text-slate-400">{formatTime(s.soldAt)}</td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCompletedSale(s)}
+                          className="cursor-pointer rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                        >
+                          View / Edit Patient
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => printSaleReceipt(s)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <Icon name="printer" className="h-3.5 w-3.5" />
+                          Print
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -564,7 +920,21 @@ export default function SellProducts() {
         )}
       </section>
 
-      <ReceiptModal sale={completedSale} onClose={() => setCompletedSale(null)} />
+      {completedSale && (
+        <ReceiptModal
+          key={completedSale.id}
+          sale={completedSale}
+          onClose={() => setCompletedSale(null)}
+          onCustomerSaved={(updatedSale) => {
+            setCompletedSale(updatedSale);
+            setData((prev) =>
+              prev
+                ? { ...prev, mySales: prev.mySales.map((row) => (row.id === updatedSale.id ? updatedSale : row)) }
+                : prev,
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

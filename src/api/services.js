@@ -89,6 +89,8 @@ export const appointmentsApi = {
   patients: (q = "") => api.get("/appointments/patients", { params: { q } }),
   list: (params = {}) => api.get("/appointments", { params }),
   create: (body) => api.post("/appointments", body),
+  conflicts: (id, params = {}) => api.get(`/appointments/${id}/conflicts`, { params }),
+  confirm: (id, body = {}) => api.post(`/appointments/${id}/confirm`, body),
   collectPayment: (id, body) => api.post(`/appointments/${id}/collect-payment`, body),
   updateStatus: (id, body) => api.patch(`/appointments/${id}/status`, body),
 };

@@ -59,7 +59,6 @@ export async function exportPatientInvoicePdf({
   preparedBy = "Clinic Staff",
   patient,
   invoice,
-  returnBlob = false,
 }) {
   const [{ jsPDF }, { default: autoTable }, logoPng] = await Promise.all([
     import("jspdf"),
@@ -176,12 +175,7 @@ export async function exportPatientInvoicePdf({
     doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 9.2, { align: "right" });
   }
 
-  const filename = `${docRef}-${patient.patientCode}.pdf`;
-  if (returnBlob) {
-    return { blob: doc.output("blob"), filename };
-  }
-  doc.save(filename);
-  return { filename };
+  doc.save(`${docRef}-${patient.patientCode}.pdf`);
 }
 
 function esc(v) {

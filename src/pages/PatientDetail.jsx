@@ -971,7 +971,7 @@ export default function PatientDetail() {
                       type="button"
                       onClick={() => setWaInv(invDoc)}
                       className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
-                      title="Send Invoice & PDF via WhatsApp Web"
+                      title="Send Invoice via WhatsApp Web"
                     >
                       <Icon name="whatsapp" className="h-3.5 w-3.5" /> WhatsApp
                     </button>
@@ -1182,16 +1182,6 @@ export default function PatientDetail() {
             patient,
             invoice: waInv,
           })}
-          defaultFilename={`${waInv.invoiceNumber || "INVOICE"}-${patient.patientCode}.pdf`}
-          buildPdfBlob={() =>
-            exportPatientInvoicePdf({
-              clinicName: config?.clinicName || "DNA Skin & Dental Clinic",
-              preparedBy: user?.name || "Clinic Staff",
-              patient,
-              invoice: waInv,
-              returnBlob: true,
-            })
-          }
           onClose={() => setWaInv(null)}
         />
       )}

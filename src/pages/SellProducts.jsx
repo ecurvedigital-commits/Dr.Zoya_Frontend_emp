@@ -952,7 +952,7 @@ export default function SellProducts() {
                           type="button"
                           onClick={() => setWaSale(s)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
-                          title="Send Receipt & PDF via WhatsApp Web"
+                          title="Send Receipt via WhatsApp Web"
                         >
                           <Icon name="whatsapp" className="h-3.5 w-3.5" />
                           WhatsApp
@@ -990,8 +990,6 @@ export default function SellProducts() {
           subtitle={`${waSale.patientName || "Walk-in Customer"}${waSale.branch?.name ? ` · ${waSale.branch.name}` : ""}`}
           initialPhone={waSale.patientPhone || ""}
           initialMessage={buildSaleWhatsAppMessage(waSale)}
-          defaultFilename={`${waSale.saleNumber || "receipt"}.pdf`}
-          buildPdfBlob={() => exportSaleReceiptPdf(waSale, undefined, { returnBlob: true })}
           onClose={() => setWaSale(null)}
         />
       )}

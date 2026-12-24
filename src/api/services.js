@@ -200,7 +200,7 @@ export const tasksApi = {
 // ---------- Employee Expense Claims ----------
 export const expenseClaimsApi = {
   my: () => api.get("/expense-claims/my"),
-  submit: ({ title, category, amount, expenseDate, notes, branchId, receiptFile }) => {
+  submit: ({ title, category, amount, expenseDate, notes, branchId, paymentSource, clinicPaymentMethod, receiptFile }) => {
     const fd = new FormData();
     fd.append("title", title);
     fd.append("category", category);
@@ -208,8 +208,23 @@ export const expenseClaimsApi = {
     if (expenseDate) fd.append("expenseDate", expenseDate);
     if (notes) fd.append("notes", notes);
     if (branchId) fd.append("branchId", branchId);
+    if (paymentSource) fd.append("paymentSource", paymentSource);
+    if (clinicPaymentMethod) fd.append("clinicPaymentMethod", clinicPaymentMethod);
     if (receiptFile) fd.append("receipt", receiptFile);
     return api.post("/expense-claims/my", fd);
+  },
+  updatePending: (id, { title, category, amount, expenseDate, notes, paymentSource, clinicPaymentMethod, removeReceipt, receiptFile }) => {
+    const fd = new FormData();
+    if (title !== undefined) fd.append("title", title);
+    if (category !== undefined) fd.append("category", category);
+    if (amount !== undefined) fd.append("amount", String(amount));
+    if (expenseDate !== undefined) fd.append("expenseDate", expenseDate);
+    if (notes !== undefined) fd.append("notes", notes);
+    if (paymentSource !== undefined) fd.append("paymentSource", paymentSource);
+    if (clinicPaymentMethod !== undefined) fd.append("clinicPaymentMethod", clinicPaymentMethod);
+    if (removeReceipt) fd.append("removeReceipt", "true");
+    if (receiptFile) fd.append("receipt", receiptFile);
+    return api.patch(`/expense-claims/my/${id}`, fd);
   },
   removePending: (id) => api.delete(`/expense-claims/my/${id}`),
 };

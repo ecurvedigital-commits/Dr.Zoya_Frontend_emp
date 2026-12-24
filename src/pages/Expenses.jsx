@@ -15,6 +15,7 @@ const STATUS_BADGE = {
   pending: "bg-amber-50 text-amber-700 ring-amber-200",
   approved_salary: "bg-indigo-50 text-indigo-700 ring-indigo-200",
   paid_direct: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  approved_clinic: "bg-teal-50 text-teal-700 ring-teal-200",
   rejected: "bg-rose-50 text-rose-700 ring-rose-200",
 };
 
@@ -22,8 +23,22 @@ const STATUS_LABEL = {
   pending: "Pending Admin Approval",
   approved_salary: "Added to Salary",
   paid_direct: "Paid Directly",
+  approved_clinic: "Added to Clinic Expenses",
   rejected: "Rejected",
 };
+
+function formatShortDateTime(iso) {
+  if (!iso) return "";
+  return new Date(iso).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
 
 const DEFAULT_CATEGORIES = [
   "Stationery & Supplies",
@@ -55,6 +70,7 @@ export default function Expenses() {
   const [error, setError] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingClaim, setEditingClaim] = useState(null);
   const [previewClaim, setPreviewClaim] = useState(null);
   const [busyId, setBusyId] = useState("");
 
@@ -98,7 +114,7 @@ export default function Expenses() {
     }
   };
 
-  const summary = data?.summary || { pending: 0, approvedSalary: 0, paidDirect: 0, rejected: 0, totalPendingAmount: 0 };
+  const summary = data?.summary || { pending: 0, approvedSalary: 0, paidDirect: 0, approvedClinic: 0, rejected: 0, totalPendingAmount: 0 };
   const categories = data?.categories?.length ? data.categories : DEFAULT_CATEGORIES;
   const items = data?.items || [];
 
@@ -108,22 +124,25 @@ export default function Expenses() {
         <div>
           <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">My Expenses &amp; Reimbursements</h2>
           <p className="text-xs text-slate-500">
-            Submit out-of-pocket clinic expenses for Admin approval (paid via Monthly Salary or Direct Cash/UPI).
+            Log personal out-of-pocket claims (Salary / Direct Pay) OR expenses paid from Clinic Money (logged to Clinic Expenses after Admin approval).
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={() => {
+            setEditingClaim(null);
+            setModalOpen(true);
+          }}
           className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-md shadow-indigo-500/25 hover:from-indigo-700 hover:to-violet-700"
         >
-          <Icon name="plus" className="h-4 w-4" /> Submit Expense Claim
+          <Icon name="plus" className="h-4 w-4" /> Add Expense
         </button>
       </div>
 
       {/* KPIs */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="card p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pending Claims</p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pending Approval</p>
           <p className="mt-1.5 text-2xl font-extrabold text-amber-700 tabular-nums">{summary.pending}</p>
           <p className="text-[11px] text-slate-500">{formatMoney(summary.totalPendingAmount)} awaiting approval</p>
         </div>
@@ -134,6 +153,10 @@ export default function Expenses() {
         <div className="card p-4">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Paid Directly</p>
           <p className="mt-1.5 text-2xl font-extrabold text-emerald-700 tabular-nums">{summary.paidDirect}</p>
+        </div>
+        <div className="card p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Clinic Money Logged</p>
+          <p className="mt-1.5 text-2xl font-extrabold text-teal-700 tabular-nums">{summary.approvedClinic || 0}</p>
         </div>
         <div className="card p-4">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Rejected</p>
@@ -170,11 +193,22 @@ export default function Expenses() {
                   <tr key={c.id} className="hover:bg-slate-50/70">
                     <td className="px-5 py-3.5 text-xs">
                       <p className="font-mono font-extrabold text-indigo-700">{c.claimNumber}</p>
-                      <p className="text-slate-400">{c.expenseDate}</p>
+                      <p className="font-semibold text-slate-600">Spent: {c.expenseDate}</p>
                     </td>
                     <td className="px-4 py-3.5">
-                      <p className="font-bold text-slate-800">{c.title}</p>
-                      <p className="text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-slate-800">{c.title}</p>
+                        {c.paymentSource === "clinic_money" ? (
+                          <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-extrabold text-teal-800 ring-1 ring-teal-200">
+                            Clinic Money{c.clinicPaymentMethod ? ` · ${c.clinicPaymentMethod.toUpperCase()}` : ""}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            My Pocket
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">
                         {c.category} {c.branch?.name ? `· ${c.branch.name}` : ""}
                         {c.notes ? ` · ${c.notes}` : ""}
                       </p>
@@ -197,30 +231,52 @@ export default function Expenses() {
                       <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ring-1 ${STATUS_BADGE[c.status] || STATUS_BADGE.pending}`}>
                         {STATUS_LABEL[c.status] || c.status}
                       </span>
+                      {c.reviewedAt && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {c.status === "rejected" ? "Rejected" : "Approved"}: {formatShortDateTime(c.reviewedAt)}
+                        </p>
+                      )}
                       {c.status === "approved_salary" && (
-                        <p className="mt-1 text-[11px] font-semibold text-indigo-700">
+                        <p className="mt-0.5 text-[11px] font-semibold text-indigo-700">
                           Payroll {c.payrollYear}-{String(c.payrollMonth).padStart(2, "0")}
                         </p>
                       )}
                       {c.status === "paid_direct" && (
-                        <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                        <p className="mt-0.5 text-[11px] font-semibold text-emerald-700">
                           {(c.directPaymentMethod || "cash").toUpperCase()} · {c.directPaidDate}
                         </p>
                       )}
+                      {c.status === "approved_clinic" && (
+                        <p className="mt-0.5 text-[11px] font-semibold text-teal-700">
+                          Clinic Ledger (No Salary)
+                        </p>
+                      )}
                       {c.status === "rejected" && c.reviewNote && (
-                        <p className="mt-1 text-[11px] text-rose-600">{c.reviewNote}</p>
+                        <p className="mt-0.5 text-[11px] text-rose-600">{c.reviewNote}</p>
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       {c.status === "pending" ? (
-                        <button
-                          type="button"
-                          disabled={busyId === c.id}
-                          onClick={() => handleWithdraw(c)}
-                          className="cursor-pointer rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
-                        >
-                          Withdraw
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingClaim(c);
+                              setModalOpen(true);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                          >
+                            <Icon name="edit" className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === c.id}
+                            onClick={() => handleWithdraw(c)}
+                            className="cursor-pointer rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Withdraw
+                          </button>
+                        </div>
                       ) : (
                         <span className="text-xs text-slate-400">{c.reviewedByName || "Reviewed"}</span>
                       )}
@@ -233,15 +289,29 @@ export default function Expenses() {
         </div>
       )}
 
-      {/* Submit Claim Modal */}
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} maxWidth="max-w-lg" label="Submit Expense Claim">
+      {/* Submit / Edit Claim Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingClaim(null);
+        }}
+        maxWidth="max-w-lg"
+        label={editingClaim ? "Edit Pending Expense" : "Submit Expense"}
+      >
         {modalOpen && (
           <SubmitClaimModalBody
+            key={editingClaim?.id || "new"}
+            claim={editingClaim}
             categories={categories}
             branchId={activeBranchId}
-            onClose={() => setModalOpen(false)}
+            onClose={() => {
+              setModalOpen(false);
+              setEditingClaim(null);
+            }}
             onSaved={() => {
               setModalOpen(false);
+              setEditingClaim(null);
               reload();
             }}
           />
@@ -290,13 +360,17 @@ export default function Expenses() {
   );
 }
 
-function SubmitClaimModalBody({ categories, branchId, onClose, onSaved }) {
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState(categories[0] || "Stationery & Supplies");
-  const [amount, setAmount] = useState("");
-  const [expenseDate, setExpenseDate] = useState(() => todayKey());
-  const [notes, setNotes] = useState("");
+function SubmitClaimModalBody({ claim, categories, branchId, onClose, onSaved }) {
+  const isEdit = Boolean(claim);
+  const [paymentSource, setPaymentSource] = useState(claim?.paymentSource || "employee_pocket");
+  const [clinicPaymentMethod, setClinicPaymentMethod] = useState(claim?.clinicPaymentMethod || "cash");
+  const [title, setTitle] = useState(claim?.title || "");
+  const [category, setCategory] = useState(claim?.category || categories[0] || "Stationery & Supplies");
+  const [amount, setAmount] = useState(claim?.amount != null ? String(claim.amount) : "");
+  const [expenseDate, setExpenseDate] = useState(claim?.expenseDate || todayKey());
+  const [notes, setNotes] = useState(claim?.notes || "");
   const [receiptFile, setReceiptFile] = useState(null);
+  const [removeReceipt, setRemoveReceipt] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -308,28 +382,48 @@ function SubmitClaimModalBody({ categories, branchId, onClose, onSaved }) {
     if (!Number.isFinite(amt) || amt <= 0) return setError("Enter a valid amount greater than ₹0.");
     setSaving(true);
     try {
-      await expenseClaimsApi.submit({
-        title: title.trim(),
-        category,
-        amount: amt,
-        expenseDate,
-        notes: notes.trim(),
-        branchId,
-        receiptFile,
-      });
+      if (isEdit) {
+        await expenseClaimsApi.updatePending(claim.id, {
+          title: title.trim(),
+          category,
+          amount: amt,
+          expenseDate,
+          notes: notes.trim(),
+          paymentSource,
+          clinicPaymentMethod: paymentSource === "clinic_money" ? clinicPaymentMethod : undefined,
+          removeReceipt,
+          receiptFile,
+        });
+      } else {
+        await expenseClaimsApi.submit({
+          title: title.trim(),
+          category,
+          amount: amt,
+          expenseDate,
+          notes: notes.trim(),
+          branchId,
+          paymentSource,
+          clinicPaymentMethod: paymentSource === "clinic_money" ? clinicPaymentMethod : undefined,
+          receiptFile,
+        });
+      }
       await onSaved();
     } catch (err) {
-      setError(errorMessage(err, "Could not submit expense claim."));
+      setError(errorMessage(err, isEdit ? "Could not update expense." : "Could not submit expense."));
       setSaving(false);
     }
   };
 
   return (
-    <div className="rounded-[28px] bg-white shadow-2xl overflow-hidden">
+    <div className="max-h-[92vh] overflow-y-auto rounded-[28px] bg-white shadow-2xl">
       <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
         <div>
-          <h3 className="text-base font-extrabold text-slate-900">Submit Expense Claim</h3>
-          <p className="text-xs text-slate-500">Sent to Admin for salary addition or direct settlement</p>
+          <h3 className="text-base font-extrabold text-slate-900">
+            {isEdit ? `Edit Expense · ${claim.claimNumber}` : "Add Expense / Reimbursement"}
+          </h3>
+          <p className="text-xs text-slate-500">
+            Choose whether paid from your pocket or directly from clinic money
+          </p>
         </div>
         <button
           type="button"
@@ -343,6 +437,64 @@ function SubmitClaimModalBody({ categories, branchId, onClose, onSaved }) {
       <form onSubmit={handleSubmit} className="space-y-4 p-5 sm:p-6">
         {error && (
           <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700 ring-1 ring-rose-200">{error}</p>
+        )}
+
+        <div>
+          <label className="mb-1.5 block text-xs font-bold text-slate-700">Paid From (Payment Source) *</label>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {[
+              {
+                id: "employee_pocket",
+                title: "My Pocket (Reimburse Me)",
+                desc: "Add to salary or repay me directly",
+              },
+              {
+                id: "clinic_money",
+                title: "Clinic Money (No Salary)",
+                desc: "Paid from clinic cash/UPI -> logs to Clinic Expenses",
+              },
+            ].map((opt) => {
+              const active = paymentSource === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPaymentSource(opt.id)}
+                  className={`cursor-pointer rounded-2xl border p-3 text-left transition ${
+                    active
+                      ? opt.id === "clinic_money"
+                        ? "border-teal-500 bg-teal-50/70 ring-2 ring-teal-500/20"
+                        : "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/20"
+                      : "border-slate-200 bg-white hover:bg-slate-50"
+                  }`}
+                >
+                  <p className={`text-xs font-extrabold ${active ? (opt.id === "clinic_money" ? "text-teal-900" : "text-indigo-900") : "text-slate-800"}`}>
+                    {opt.title}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">{opt.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {paymentSource === "clinic_money" && (
+          <div className="rounded-2xl border border-teal-200 bg-teal-50/50 p-3.5">
+            <label className="mb-1.5 block text-xs font-bold text-teal-900">Clinic Payment Mode *</label>
+            <select
+              value={clinicPaymentMethod}
+              onChange={(e) => setClinicPaymentMethod(e.target.value)}
+              className="w-full rounded-xl border border-teal-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-teal-400"
+            >
+              <option value="cash">Clinic Counter Cash</option>
+              <option value="upi">Clinic UPI</option>
+              <option value="bank_transfer">Clinic Bank Transfer</option>
+              <option value="card">Clinic Card</option>
+            </select>
+            <p className="mt-1 text-[11px] text-teal-800">
+              After Admin approves, this will be added to Clinic Expenses (not added to your salary).
+            </p>
+          </div>
         )}
 
         <div>
@@ -383,7 +535,7 @@ function SubmitClaimModalBody({ categories, branchId, onClose, onSaved }) {
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-bold text-slate-700">Expense Date *</label>
+            <label className="mb-1.5 block text-xs font-bold text-slate-700">Spent Date *</label>
             <input
               type="date"
               value={expenseDate}
@@ -406,13 +558,36 @@ function SubmitClaimModalBody({ categories, branchId, onClose, onSaved }) {
         </div>
 
         <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5">
-          <label className="block text-xs font-bold text-slate-700">
-            Bill / Receipt Photo or PDF <span className="font-normal text-slate-400">(Optional)</span>
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-xs font-bold text-slate-700">
+              Bill / Receipt Photo or PDF <span className="font-normal text-slate-400">(Optional)</span>
+            </label>
+            {isEdit && claim?.hasReceipt && !removeReceipt && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRemoveReceipt(true);
+                  setReceiptFile(null);
+                }}
+                className="cursor-pointer text-[11px] font-bold text-rose-600 hover:underline"
+              >
+                Remove Existing Bill
+              </button>
+            )}
+          </div>
+          {isEdit && claim?.hasReceipt && !removeReceipt && !receiptFile && (
+            <p className="mt-1 text-[11px] font-semibold text-indigo-700">Existing bill attached (upload below to replace).</p>
+          )}
+          {removeReceipt && (
+            <p className="mt-1 text-[11px] font-semibold text-amber-700">Existing bill will be removed on save.</p>
+          )}
           <input
             type="file"
             accept="image/*,application/pdf"
-            onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
+            onChange={(e) => {
+              setReceiptFile(e.target.files?.[0] || null);
+              setRemoveReceipt(false);
+            }}
             className="mt-2 block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:font-bold file:text-indigo-700 hover:file:bg-indigo-100"
           />
           {receiptFile && (
@@ -433,7 +608,7 @@ function SubmitClaimModalBody({ categories, branchId, onClose, onSaved }) {
             disabled={saving}
             className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-xs font-extrabold text-white hover:bg-indigo-700 disabled:opacity-60"
           >
-            <Icon name="check" className="h-4 w-4" /> {saving ? "Submitting…" : "Submit Claim"}
+            <Icon name="check" className="h-4 w-4" /> {saving ? "Saving…" : isEdit ? "Save Changes" : "Submit Expense"}
           </button>
         </div>
       </form>

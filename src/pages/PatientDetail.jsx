@@ -9,8 +9,142 @@ import Modal from "../components/Modal";
 import { ErrorState, Spinner } from "../components/Loader";
 import { EmpPatientFormModal } from "./Patients";
 import { dateKey, formatMoney } from "../utils/attendance";
+import { exportPatientInvoicePdf, formatInvoiceMethodLabel, printPatientInvoiceReceipt } from "../utils/patientInvoicePdf";
 
 const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+
+function computeSplitState(paymentMethod, amount, splitValues) {
+  const target = round2(Math.max(0, Number(amount || 0)));
+  const cash = round2(Math.max(0, Number(splitValues?.cash || 0)));
+  const upi_qr = round2(Math.max(0, Number(splitValues?.upi_qr || 0)));
+  const card = round2(Math.max(0, Number(splitValues?.card || 0)));
+  const sum = round2(cash + upi_qr + card);
+  const diff = round2(target - sum);
+  const upiShare = paymentMethod === "upi_qr" ? target : paymentMethod === "split" ? upi_qr : 0;
+  return { cash, upi_qr, card, sum, diff, upiShare, valid: paymentMethod !== "split" || (target > 0 && Math.abs(diff) <= 0.01) };
+}
+
+function PaymentMethodAndSplit({
+  paymentMethod,
+  onMethodChange,
+  amount,
+  splitValues,
+  onSplitChange,
+  config,
+  qrNote,
+}) {
+  const st = computeSplitState(paymentMethod, amount, splitValues);
+  const liveUpiUri =
+    config?.upiId && st.upiShare > 0
+      ? buildClientUpiUri({
+          upiId: config.upiId,
+          merchantName: config.upiMerchantName || config.clinicName,
+          amount: st.upiShare,
+          note: qrNote,
+        })
+      : "";
+  const qrUrl = useQrDataUrl(liveUpiUri);
+
+  return (
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-4 gap-1.5">
+        {[
+          { k: "upi_qr", label: "UPI / QR" },
+          { k: "cash", label: "Cash" },
+          { k: "card", label: "Card" },
+          { k: "split", label: "Split Pay" },
+        ].map((m) => (
+          <button
+            key={m.k}
+            type="button"
+            onClick={() => {
+              onMethodChange(m.k);
+              if (m.k === "split" && st.sum === 0 && Number(amount || 0) > 0) {
+                onSplitChange({ cash: String(amount), upi_qr: "0", card: "0" });
+              }
+            }}
+            className={`cursor-pointer rounded-xl border py-2 text-xs font-bold transition ${
+              paymentMethod === m.k
+                ? "border-indigo-600 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-600"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+
+      {paymentMethod === "split" && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 space-y-2 text-xs">
+          <div className="flex items-center justify-between font-bold">
+            <span className="text-amber-900">SPLIT PAYMENT (TOTAL {formatMoney(amount)})</span>
+            <span className={Math.abs(st.diff) <= 0.01 ? "text-emerald-700" : "text-rose-700"}>
+              {Math.abs(st.diff) <= 0.01
+                ? `Matched ${formatMoney(amount)}`
+                : st.diff > 0
+                  ? `Remaining ${formatMoney(st.diff)}`
+                  : `Over by ${formatMoney(-st.diff)}`}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="mb-0.5 block text-[10px] font-bold text-slate-600">Cash (₹)</label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={splitValues.cash}
+                onChange={(e) => onSplitChange({ ...splitValues, cash: e.target.value })}
+                className="w-full rounded-lg border bg-white px-2 py-1 text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-[10px] font-bold text-slate-600">UPI / QR (₹)</label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={splitValues.upi_qr}
+                onChange={(e) => onSplitChange({ ...splitValues, upi_qr: e.target.value })}
+                className="w-full rounded-lg border bg-white px-2 py-1 text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-[10px] font-bold text-slate-600">Card (₹)</label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={splitValues.card}
+                onChange={(e) => onSplitChange({ ...splitValues, card: e.target.value })}
+                className="w-full rounded-lg border bg-white px-2 py-1 text-xs font-bold"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(paymentMethod === "upi_qr" || (paymentMethod === "split" && st.upi_qr > 0)) && (
+        <div className="flex flex-col items-center gap-1 rounded-2xl border border-indigo-200 bg-white p-3 text-center">
+          {config?.upiId ? (
+            st.upiShare > 0 && qrUrl ? (
+              <>
+                <img src={qrUrl} alt="UPI QR" className="h-32 w-32 rounded-xl" />
+                <span className="text-xs font-bold text-indigo-800">
+                  Scan to pay {formatMoney(st.upiShare)} {paymentMethod === "split" ? "(UPI Share)" : ""}
+                </span>
+              </>
+            ) : (
+              <span className="text-xs text-slate-500">Enter UPI amount above to render QR.</span>
+            )
+          ) : (
+            <span className="text-xs font-semibold text-amber-700">Clinic UPI ID is not configured in Admin Settings.</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function buildClientUpiUri({ upiId, merchantName, amount, note }) {
   if (!upiId || !(amount > 0)) return "";
@@ -41,18 +175,45 @@ function useQrDataUrl(upiUri) {
   return upiUri && qrState.uri === upiUri ? qrState.url : "";
 }
 
-function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
+function EmpAddInvoiceModal({ patient, config, invoice = null, onClose, onSaved }) {
+  const isEdit = Boolean(invoice);
   const maxDisc = Number(config?.maxDiscountPercent ?? 0);
   const services = config?.services || [];
   const doctors = config?.doctors || [];
 
-  const [invoiceDate, setInvoiceDate] = useState(() => dateKey(new Date()));
-  const [department, setDepartment] = useState("Dental");
-  const [doctorId, setDoctorId] = useState("");
-  const [discountType, setDiscountType] = useState("percent");
-  const [discountValue, setDiscountValue] = useState("0");
-  const [notes, setNotes] = useState("");
-  const [items, setItems] = useState([]);
+  const [invoiceDate, setInvoiceDate] = useState(() => invoice?.invoiceDate || dateKey(new Date()));
+  const [department, setDepartment] = useState(() => invoice?.department || "Dental");
+  const [doctorId, setDoctorId] = useState(() => invoice?.doctorId || "");
+  const [discountType, setDiscountType] = useState(() => (invoice && (invoice.discountAmount || 0) > 0 && !(invoice.discountPercent > 0) ? "amount" : "percent"));
+  const [discountValue, setDiscountValue] = useState(() => String(invoice?.discountPercent || 0));
+  const [notes, setNotes] = useState(() => invoice?.notes || "");
+  const [items, setItems] = useState(() =>
+    (invoice?.items || []).map((it, idx) => ({
+      key: it.id || `ex-${idx}`,
+      serviceId: it.serviceId || null,
+      name: it.name,
+      category: it.category || "Procedure",
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      lockedPrice: Boolean(it.serviceId && Number(it.unitPrice || 0) > 0),
+    })),
+  );
+  const [editPayments, setEditPayments] = useState(() =>
+    (invoice?.payments || []).map((pm) => ({
+      id: pm.id,
+      paymentNumber: pm.paymentNumber,
+      amount: String(pm.amount),
+      paidDate: pm.paidDate,
+      paymentMethod: pm.paymentMethod || "cash",
+      paymentSplit: {
+        cash: String(pm.paymentSplit?.cash ?? (pm.paymentMethod === "cash" ? pm.amount : 0)),
+        upi_qr: String(pm.paymentSplit?.upi_qr ?? (pm.paymentMethod === "upi_qr" ? pm.amount : 0)),
+        card: String(pm.paymentSplit?.card ?? (pm.paymentMethod === "card" ? pm.amount : 0)),
+      },
+      note: pm.note || "",
+      paymentReference: pm.paymentReference || "",
+    })),
+  );
   const [pickerSearch, setPickerSearch] = useState("");
   const [customName, setCustomName] = useState("");
   const [customPrice, setCustomPrice] = useState("");
@@ -61,6 +222,7 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paidDate, setPaidDate] = useState(() => dateKey(new Date()));
   const [paymentMethod, setPaymentMethod] = useState("upi_qr");
+  const [paymentSplit, setPaymentSplit] = useState({ cash: "0", upi_qr: "0", card: "0" });
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentNote, setPaymentNote] = useState("Phase 1 Sitting");
   const [saving, setSaving] = useState(false);
@@ -101,17 +263,7 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
     subtotal > 0 ? round2((discAmt / subtotal) * 100) : discountType === "percent" ? Math.min(100, rawDiscVal) : 0;
   const grandTotal = round2(Math.max(0, subtotal - discAmt));
   const payAmtNum = round2(Math.max(0, Number(paymentAmount || 0)));
-
-  const liveUpiUri =
-    collectMode && paymentMethod === "upi_qr" && config?.upiId && payAmtNum > 0
-      ? buildClientUpiUri({
-          upiId: config.upiId,
-          merchantName: config.upiMerchantName || config.clinicName,
-          amount: payAmtNum,
-          note: `${patient.patientCode} ${patient.fullName}`,
-        })
-      : "";
-  const qrUrl = useQrDataUrl(liveUpiUri);
+  const editedPaidTotal = round2(editPayments.reduce((s, p) => s + Math.max(0, Number(p.amount || 0)), 0));
 
   const submitInvoice = async (withPayment) => {
     setErr("");
@@ -121,37 +273,87 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
         maxDisc === 0 ? "Discounts are disabled by Admin." : `Discount cannot exceed ${maxDisc}% (max ${formatMoney(maxAllowedAmt)}).`,
       );
     }
+
+    const chosenDoc = doctors.find((d) => d.id === doctorId);
+    const commonPayload = {
+      invoiceDate,
+      department,
+      doctorId: chosenDoc?.id || "",
+      doctorName: chosenDoc?.name || undefined,
+      items: items.map((it) => ({
+        serviceId: it.serviceId || undefined,
+        category: it.category,
+        name: it.name,
+        quantity: Number(it.quantity || 1),
+        unitPrice: Number(it.unitPrice || 0),
+      })),
+      discountType,
+      discountValue: rawDiscVal,
+      discountPercent: discPct,
+      discountAmount: discAmt,
+      notes: notes.trim() || undefined,
+    };
+
+    if (isEdit) {
+      if (editedPaidTotal > grandTotal + 0.01) {
+        return setErr(`Recorded payments (${formatMoney(editedPaidTotal)}) cannot exceed updated Grand Total (${formatMoney(grandTotal)}).`);
+      }
+      for (const pm of editPayments) {
+        const pAmt = round2(Number(pm.amount || 0));
+        if (pAmt <= 0) return setErr(`Payment ${pm.paymentNumber} amount must be > ₹0.`);
+        const st = computeSplitState(pm.paymentMethod, pAmt, pm.paymentSplit);
+        if (!st.valid) return setErr(`Split payment amounts for ${pm.paymentNumber} must equal ${formatMoney(pAmt)}.`);
+        if (st.upiShare > 0 && !config?.upiId) return setErr("Clinic UPI ID is not configured in Admin Settings.");
+      }
+      setSaving(true);
+      try {
+        await patientsApi.updateInvoice(invoice.id, {
+          ...commonPayload,
+          payments: editPayments.map((pm) => {
+            const pAmt = round2(Number(pm.amount || 0));
+            const st = computeSplitState(pm.paymentMethod, pAmt, pm.paymentSplit);
+            return {
+              id: pm.id,
+              amount: pAmt,
+              paidDate: pm.paidDate,
+              paymentMethod: pm.paymentMethod,
+              ...(pm.paymentMethod === "split" ? { paymentSplit: { cash: st.cash, upi_qr: st.upi_qr, card: st.card } } : {}),
+              paymentReference: pm.paymentReference.trim() || undefined,
+              note: pm.note.trim() || undefined,
+            };
+          }),
+        });
+        onSaved();
+        onClose();
+      } catch (e) {
+        setErr(errorMessage(e));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    let splitPayload;
     if (withPayment) {
       if (payAmtNum <= 0) return setErr("Enter payment amount > ₹0.");
       if (payAmtNum > grandTotal + 0.01) return setErr(`Amount cannot exceed ${formatMoney(grandTotal)}.`);
-      if (paymentMethod === "upi_qr" && !config?.upiId) return setErr("Clinic UPI ID is not configured in Admin Settings.");
+      const st = computeSplitState(paymentMethod, payAmtNum, paymentSplit);
+      if (!st.valid) return setErr(`Split amounts (${formatMoney(st.sum)}) must equal paying total (${formatMoney(payAmtNum)}).`);
+      if (st.upiShare > 0 && !config?.upiId) return setErr("Clinic UPI ID is not configured in Admin Settings.");
+      if (paymentMethod === "split") splitPayload = { cash: st.cash, upi_qr: st.upi_qr, card: st.card };
     }
-    const chosenDoc = doctors.find((d) => d.id === doctorId);
+
     setSaving(true);
     try {
       await patientsApi.createInvoice(patient.id, {
-        invoiceDate,
-        department,
-        doctorId: chosenDoc?.id || undefined,
-        doctorName: chosenDoc?.name || undefined,
-        items: items.map((it) => ({
-          serviceId: it.serviceId || undefined,
-          category: it.category,
-          name: it.name,
-          quantity: Number(it.quantity || 1),
-          unitPrice: Number(it.unitPrice || 0),
-        })),
-        discountType,
-        discountValue: rawDiscVal,
-        discountPercent: discPct,
-        discountAmount: discAmt,
-        notes: notes.trim() || undefined,
+        ...commonPayload,
         collectNow: withPayment,
         ...(withPayment
           ? {
               paymentAmount: payAmtNum,
               paidDate,
               paymentMethod,
+              ...(splitPayload ? { paymentSplit: splitPayload } : {}),
               paymentReference: paymentReference.trim() || undefined,
               paymentNote: paymentNote.trim() || undefined,
             }
@@ -168,12 +370,16 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
   };
 
   return (
-    <Modal open onClose={onClose} maxWidth="max-w-4xl" label="Add Invoice">
+    <Modal open onClose={onClose} maxWidth="max-w-4xl" label={isEdit ? "Edit Invoice" : "Add Invoice"}>
       <div className="max-h-[90vh] overflow-y-auto rounded-3xl bg-white shadow-2xl p-6 space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
-            <h3 className="text-lg font-extrabold text-slate-900">Add Invoice · {patient.fullName} ({patient.patientCode})</h3>
-            <p className="text-xs text-slate-500">Flexible Invoice Date &amp; Phase-Wise Partial / Full Payment</p>
+            <h3 className="text-lg font-extrabold text-slate-900">
+              {isEdit ? `Edit ${invoice.invoiceNumber}` : "Add Invoice"} · {patient.fullName} ({patient.patientCode})
+            </h3>
+            <p className="text-xs text-slate-500">
+              {isEdit ? "Fix procedures, dates, discount, or recorded installment details" : "Flexible Invoice Date & Phase-Wise Partial / Full / Split Payment"}
+            </p>
           </div>
           <button type="button" onClick={onClose} className="cursor-pointer rounded-xl p-1.5 text-slate-400 hover:bg-slate-100">
             <Icon name="x" className="h-5 w-5" />
@@ -295,37 +501,89 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
                   </button>
                 </div>
                 <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)" className="w-full rounded-xl border px-3 py-2 text-xs" />
+
+                {isEdit && editPayments.length > 0 && (
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-extrabold uppercase text-indigo-900">Recorded Payments ({editPayments.length})</span>
+                      <span className={editedPaidTotal > grandTotal + 0.01 ? "font-extrabold text-rose-700" : "font-bold text-emerald-700"}>
+                        Paid {formatMoney(editedPaidTotal)} · Due {formatMoney(Math.max(0, grandTotal - editedPaidTotal))}
+                      </span>
+                    </div>
+                    {editPayments.map((pm, idx) => (
+                      <div key={pm.id || idx} className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-indigo-700">{pm.paymentNumber}</span>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="date"
+                              value={pm.paidDate}
+                              onChange={(e) => setEditPayments((p) => p.map((x, i) => (i === idx ? { ...x, paidDate: e.target.value } : x)))}
+                              className="rounded-lg border px-2 py-1 text-xs"
+                            />
+                            <input
+                              type="number"
+                              min="1"
+                              step="any"
+                              value={pm.amount}
+                              onChange={(e) => setEditPayments((p) => p.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))}
+                              className="w-24 rounded-lg border px-2 py-1 text-xs font-bold"
+                            />
+                          </div>
+                        </div>
+                        <PaymentMethodAndSplit
+                          paymentMethod={pm.paymentMethod}
+                          onMethodChange={(m) => setEditPayments((p) => p.map((x, i) => (i === idx ? { ...x, paymentMethod: m } : x)))}
+                          amount={pm.amount}
+                          splitValues={pm.paymentSplit}
+                          onSplitChange={(sp) => setEditPayments((p) => p.map((x, i) => (i === idx ? { ...x, paymentSplit: sp } : x)))}
+                          config={config}
+                          qrNote={`${invoice.invoiceNumber} (${pm.paymentNumber})`}
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            value={pm.note}
+                            onChange={(e) => setEditPayments((p) => p.map((x, i) => (i === idx ? { ...x, note: e.target.value } : x)))}
+                            placeholder="Sitting note"
+                            className="rounded-lg border px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={pm.paymentReference}
+                            onChange={(e) => setEditPayments((p) => p.map((x, i) => (i === idx ? { ...x, paymentReference: e.target.value } : x)))}
+                            placeholder="UTR / Ref"
+                            className="rounded-lg border px-2 py-1 text-xs"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             ) : (
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
-                <p className="text-xs font-extrabold uppercase text-emerald-800">Phase 1 Payment (Full or Partial of {formatMoney(grandTotal)})</p>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <p className="text-xs font-extrabold uppercase text-emerald-800">Phase 1 Payment (Full, Partial, or Split of {formatMoney(grandTotal)})</p>
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-bold">Amount Paying Now (₹)</label>
-                    <input type="number" min="1" max={grandTotal} value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="w-full rounded-xl border bg-white px-2.5 py-1.5 text-sm font-bold" />
+                    <input type="number" min="1" max={grandTotal} step="any" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="w-full rounded-xl border bg-white px-2.5 py-1.5 text-sm font-bold" />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-bold">Payment Date (Flexible)</label>
                     <input type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} className="w-full rounded-xl border bg-white px-2.5 py-1.5 text-sm" />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-bold">Method</label>
-                    <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className="w-full rounded-xl border bg-white px-2.5 py-1.5 text-sm">
-                      <option value="upi_qr">UPI / Dynamic QR</option>
-                      <option value="cash">Cash</option>
-                      <option value="card">Card</option>
-                    </select>
-                  </div>
                 </div>
+                <PaymentMethodAndSplit
+                  paymentMethod={paymentMethod}
+                  onMethodChange={setPaymentMethod}
+                  amount={payAmtNum}
+                  splitValues={paymentSplit}
+                  onSplitChange={setPaymentSplit}
+                  config={config}
+                  qrNote={`${patient.patientCode} ${patient.fullName}`}
+                />
                 <p className="text-xs font-bold text-amber-700">
                   Remaining Due after this payment: {formatMoney(Math.max(0, grandTotal - payAmtNum))}
                 </p>
-                {paymentMethod === "upi_qr" && config?.upiId && qrUrl && (
-                  <div className="flex flex-col items-center gap-1.5 rounded-xl bg-white p-3 border">
-                    <img src={qrUrl} alt="UPI QR" className="h-32 w-32" />
-                    <span className="text-xs font-bold text-indigo-800">Scan to pay {formatMoney(payAmtNum)}</span>
-                  </div>
-                )}
                 <div className="grid gap-2 sm:grid-cols-2">
                   <input value={paymentNote} onChange={(e) => setPaymentNote(e.target.value)} placeholder="Sitting note (Phase 1)" className="rounded-xl border bg-white px-3 py-1.5 text-xs" />
                   <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="UTR / Ref (optional)" className="rounded-xl border bg-white px-3 py-1.5 text-xs" />
@@ -361,23 +619,29 @@ function EmpAddInvoiceModal({ patient, config, onClose, onSaved }) {
             Cancel
           </button>
           {!collectMode ? (
-            <>
-              <button type="button" disabled={saving || !items.length} onClick={() => submitInvoice(false)} className="cursor-pointer rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700">
-                Save (Due Later)
+            isEdit ? (
+              <button type="button" disabled={saving || !items.length} onClick={() => submitInvoice(false)} className="cursor-pointer rounded-xl bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-700">
+                {saving ? "Saving..." : "Save Changes"}
               </button>
-              <button
-                type="button"
-                disabled={!items.length}
-                onClick={() => {
-                  setPaymentAmount(String(grandTotal));
-                  setPaidDate(invoiceDate || dateKey(new Date()));
-                  setCollectMode(true);
-                }}
-                className="cursor-pointer rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-700"
-              >
-                Save &amp; Accept Payment
-              </button>
-            </>
+            ) : (
+              <>
+                <button type="button" disabled={saving || !items.length} onClick={() => submitInvoice(false)} className="cursor-pointer rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700">
+                  Save (Due Later)
+                </button>
+                <button
+                  type="button"
+                  disabled={!items.length}
+                  onClick={() => {
+                    setPaymentAmount(String(grandTotal));
+                    setPaidDate(invoiceDate || dateKey(new Date()));
+                    setCollectMode(true);
+                  }}
+                  className="cursor-pointer rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-700"
+                >
+                  Save &amp; Accept Payment
+                </button>
+              </>
+            )
           ) : (
             <>
               <button type="button" onClick={() => setCollectMode(false)} className="cursor-pointer rounded-xl border px-4 py-2 text-xs font-bold">
@@ -399,6 +663,7 @@ function EmpAcceptPaymentModal({ invoice, patient, config, onClose, onSaved }) {
   const [amount, setAmount] = useState(String(invoice?.balanceDue || 0));
   const [paidDate, setPaidDate] = useState(() => dateKey(new Date()));
   const [paymentMethod, setPaymentMethod] = useState("upi_qr");
+  const [paymentSplit, setPaymentSplit] = useState({ cash: "0", upi_qr: "0", card: "0" });
   const [paymentReference, setPaymentReference] = useState("");
   const [note, setNote] = useState(`Phase ${nextNum} Sitting`);
   const [saving, setSaving] = useState(false);
@@ -408,16 +673,6 @@ function EmpAcceptPaymentModal({ invoice, patient, config, onClose, onSaved }) {
   );
 
   const payAmt = round2(Math.max(0, Number(amount || 0)));
-  const liveUpiUri =
-    paymentMethod === "upi_qr" && config?.upiId && payAmt > 0
-      ? buildClientUpiUri({
-          upiId: config.upiId,
-          merchantName: config.upiMerchantName || config.clinicName,
-          amount: payAmt,
-          note: `${invoice.invoiceNumber} (${patient.patientCode})`,
-        })
-      : "";
-  const qrUrl = useQrDataUrl(liveUpiUri);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -425,13 +680,16 @@ function EmpAcceptPaymentModal({ invoice, patient, config, onClose, onSaved }) {
     if (payAmt <= 0 || payAmt > Number(invoice.balanceDue || 0) + 0.01) {
       return setErr(`Enter an amount between ₹1 and ${formatMoney(invoice.balanceDue)}.`);
     }
-    if (paymentMethod === "upi_qr" && !config?.upiId) return setErr("Clinic UPI ID is not configured.");
+    const st = computeSplitState(paymentMethod, payAmt, paymentSplit);
+    if (!st.valid) return setErr(`Split amounts (${formatMoney(st.sum)}) must equal ${formatMoney(payAmt)}.`);
+    if (st.upiShare > 0 && !config?.upiId) return setErr("Clinic UPI ID is not configured.");
     setSaving(true);
     try {
       await patientsApi.acceptPayment(invoice.id, {
         amount: payAmt,
         paidDate,
         paymentMethod,
+        ...(paymentMethod === "split" ? { paymentSplit: { cash: st.cash, upi_qr: st.upi_qr, card: st.card } } : {}),
         paymentReference: paymentReference.trim() || undefined,
         note: note.trim() || undefined,
         idempotencyKey: idemKey,
@@ -447,7 +705,7 @@ function EmpAcceptPaymentModal({ invoice, patient, config, onClose, onSaved }) {
 
   return (
     <Modal open onClose={onClose} maxWidth="max-w-md" label="Accept Payment">
-      <form onSubmit={submit} className="rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+      <form onSubmit={submit} className="max-h-[90vh] overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-4">
         <div className="flex justify-between items-center border-b pb-2">
           <div>
             <h3 className="text-base font-extrabold text-slate-900">Collect Installment · {invoice.invoiceNumber}</h3>
@@ -465,20 +723,18 @@ function EmpAcceptPaymentModal({ invoice, patient, config, onClose, onSaved }) {
           </div>
           <div>
             <label className="mb-1 block text-xs font-bold">Amount (₹)</label>
-            <input type="number" min="1" max={invoice.balanceDue} value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full rounded-xl border px-2.5 py-1.5 text-sm font-bold" />
+            <input type="number" min="1" max={invoice.balanceDue} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full rounded-xl border px-2.5 py-1.5 text-sm font-bold" />
           </div>
         </div>
-        <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm">
-          <option value="upi_qr">UPI / Dynamic QR</option>
-          <option value="cash">Cash</option>
-          <option value="card">Card</option>
-        </select>
-        {paymentMethod === "upi_qr" && config?.upiId && qrUrl && (
-          <div className="flex flex-col items-center gap-1 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3">
-            <img src={qrUrl} alt="UPI QR" className="h-36 w-36 rounded-xl bg-white p-1" />
-            <p className="text-xs font-bold text-indigo-800">Scan to pay {formatMoney(payAmt)}</p>
-          </div>
-        )}
+        <PaymentMethodAndSplit
+          paymentMethod={paymentMethod}
+          onMethodChange={setPaymentMethod}
+          amount={payAmt}
+          splitValues={paymentSplit}
+          onSplitChange={setPaymentSplit}
+          config={config}
+          qrNote={`${invoice.invoiceNumber} (${patient.patientCode})`}
+        />
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Sitting / Phase Note" className="w-full rounded-xl border px-3 py-2 text-xs" />
         <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="UTR / Ref (optional)" className="w-full rounded-xl border px-3 py-2 text-xs" />
         <button type="submit" disabled={saving} className="w-full cursor-pointer rounded-2xl bg-indigo-600 py-2.5 text-sm font-bold text-white">
@@ -503,6 +759,7 @@ export default function PatientDetail() {
 
   const [showEdit, setShowEdit] = useState(false);
   const [showAddInvoice, setShowAddInvoice] = useState(false);
+  const [editInv, setEditInv] = useState(null);
   const [payInv, setPayInv] = useState(null);
 
   // Notes, consents, files quick inputs
@@ -662,16 +919,51 @@ export default function PatientDetail() {
                     </div>
                     <p className="mt-1 text-xs text-slate-600">{invDoc.items.map((i) => `${i.name} (${formatMoney(i.lineTotal)})`).join(" · ")}</p>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <div className="text-right text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="text-right text-xs mr-1">
                       <p>Total <b>{formatMoney(invDoc.grandTotal)}</b> · Paid <b className="text-emerald-700">{formatMoney(invDoc.paidAmount)}</b></p>
                       <p className="font-extrabold text-rose-700">Due: {formatMoney(invDoc.balanceDue)}</p>
                     </div>
                     {invDoc.status === "active" && invDoc.balanceDue > 0 && (
-                      <button type="button" onClick={() => setPayInv(invDoc)} className="cursor-pointer rounded-xl bg-teal-600 px-3 py-2 text-xs font-bold text-white">
+                      <button type="button" onClick={() => setPayInv(invDoc)} className="cursor-pointer rounded-xl bg-teal-600 px-3 py-2 text-xs font-bold text-white hover:bg-teal-700">
                         Accept Payment
                       </button>
                     )}
+                    {invDoc.status === "active" && (
+                      <button type="button" onClick={() => setEditInv(invDoc)} className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                        <Icon name="edit" className="h-3.5 w-3.5" /> Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportPatientInvoicePdf({
+                          clinicName: config?.clinicName || "DNA Skin & Dental Clinic",
+                          preparedBy: user?.name || "Clinic Staff",
+                          patient,
+                          invoice: invDoc,
+                        })
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                      title="Download Receipt PDF"
+                    >
+                      <Icon name="download" className="h-3.5 w-3.5" /> PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printPatientInvoiceReceipt({
+                          clinicName: config?.clinicName || "DNA Skin & Dental Clinic",
+                          preparedBy: user?.name || "Clinic Staff",
+                          patient,
+                          invoice: invDoc,
+                        })
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                      title="Print Invoice Receipt"
+                    >
+                      <Icon name="printer" className="h-3.5 w-3.5" /> Print
+                    </button>
                   </div>
                 </div>
                 {invDoc.payments?.length > 0 && (
@@ -679,7 +971,7 @@ export default function PatientDetail() {
                     {invDoc.payments.map((pm) => (
                       <div key={pm.id} className="flex flex-wrap items-center justify-between rounded-xl bg-slate-50 px-3 py-2">
                         <span>
-                          <b>{pm.paymentNumber}</b> · {pm.paidDate} · {pm.paymentMethod === "upi_qr" ? "UPI / QR" : pm.paymentMethod.toUpperCase()}
+                          <b>{pm.paymentNumber}</b> · {pm.paidDate} · {formatInvoiceMethodLabel(pm, true)}
                           {pm.note ? ` · ${pm.note}` : ""}
                         </span>
                         <span className="font-extrabold text-emerald-700">{formatMoney(pm.amount)}</span>
@@ -846,6 +1138,16 @@ export default function PatientDetail() {
             setTab("invoices");
             setReloadKey((k) => k + 1);
           }}
+        />
+      )}
+
+      {editInv && (
+        <EmpAddInvoiceModal
+          patient={patient}
+          config={config}
+          invoice={editInv}
+          onClose={() => setEditInv(null)}
+          onSaved={() => setReloadKey((k) => k + 1)}
         />
       )}
 

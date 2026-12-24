@@ -7,13 +7,14 @@ import {
   getSelectedBranchId,
   setSelectedBranchId,
 } from "../api/axios";
-import { attendanceApi, authApi } from "../api/services";
+import { attendanceApi, authApi, tasksApi } from "../api/services";
 import { clearToken, getToken, setToken } from "../api/token";
 import { DEFAULT_SHIFT, toRecord } from "../utils/attendance";
 
 export default function AppProvider({ children }) {
   const [user, setUser] = useState(null);
   const [today, setToday] = useState(null); // data from GET /attendance/today
+  const [taskSummary, setTaskSummary] = useState(null);
   const [booting, setBooting] = useState(() => Boolean(getToken()));
   const [branchIdState, setBranchIdState] = useState(() => getSelectedBranchId());
   // bumps after every punch/branch switch so pages refetch their data
@@ -25,12 +26,23 @@ export default function AppProvider({ children }) {
     setBranchIdState("");
     setUser(null);
     setToday(null);
+    setTaskSummary(null);
   }, []);
 
   const refreshToday = useCallback(async () => {
     const data = await attendanceApi.today();
     setToday(data);
     return data;
+  }, []);
+
+  const refreshTasks = useCallback(async () => {
+    try {
+      const data = await tasksApi.my();
+      setTaskSummary(data);
+      return data;
+    } catch {
+      return null;
+    }
   }, []);
 
   // Restore the session from a saved token.
@@ -52,8 +64,14 @@ export default function AppProvider({ children }) {
         setSelectedBranchId(validBranch);
         setBranchIdState(validBranch);
         setUser(me);
-        const t = await attendanceApi.today();
-        if (!cancelled) setToday(t);
+        const [t, myTasks] = await Promise.all([
+          attendanceApi.today(),
+          tasksApi.my().catch(() => null),
+        ]);
+        if (!cancelled) {
+          setToday(t);
+          if (myTasks) setTaskSummary(myTasks);
+        }
       } catch {
         if (!cancelled) resetSession();
       } finally {
@@ -75,7 +93,7 @@ export default function AppProvider({ children }) {
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   }, []);
 
-  // Keep user permissions (e.g. canSellInventory) synced live when Admin assigns/unassigns.
+  // Keep user permissions & task alerts synced live on focus / interval.
   useEffect(() => {
     if (!user) return undefined;
     let cancelled = false;
@@ -102,6 +120,12 @@ export default function AppProvider({ children }) {
             }
             return me;
           });
+        })
+        .catch(() => {});
+      tasksApi
+        .my()
+        .then((d) => {
+          if (!cancelled && d) setTaskSummary(d);
         })
         .catch(() => {});
     };
@@ -137,9 +161,13 @@ export default function AppProvider({ children }) {
       const initialBranch = meBranches[0]?.id || "";
       setSelectedBranchId(initialBranch);
       setBranchIdState(initialBranch);
-      const t = await attendanceApi.today();
+      const [t, myTasks] = await Promise.all([
+        attendanceApi.today(),
+        tasksApi.my().catch(() => null),
+      ]);
       setUser(data.user);
       setToday(t);
+      if (myTasks) setTaskSummary(myTasks);
       return data.user;
     },
     [],
@@ -151,21 +179,24 @@ export default function AppProvider({ children }) {
   }, [resetSession]);
 
   const punchIn = useCallback(
-    async (selfieDataUrl) => {
-      const { record } = await attendanceApi.punchIn(selfieDataUrl);
+    async (selfieDataUrl, location) => {
+      const { record } = await attendanceApi.punchIn(selfieDataUrl, location);
+      await Promise.all([refreshToday().catch(() => {}), refreshTasks().catch(() => {})]);
+      setVersion((v) => v + 1);
+      return toRecord(record);
+    },
+    [refreshToday, refreshTasks],
+  );
+
+  const punchOut = useCallback(
+    async (selfieDataUrl, location) => {
+      const { record } = await attendanceApi.punchOut(selfieDataUrl, location);
       await refreshToday().catch(() => {});
       setVersion((v) => v + 1);
       return toRecord(record);
     },
     [refreshToday],
   );
-
-  const punchOut = useCallback(async () => {
-    const { record } = await attendanceApi.punchOut();
-    await refreshToday().catch(() => {});
-    setVersion((v) => v + 1);
-    return toRecord(record);
-  }, [refreshToday]);
 
   const branches = useMemo(() => {
     if (user?.branches?.length) return user.branches;
@@ -212,6 +243,7 @@ export default function AppProvider({ children }) {
       booting,
       today,
       todayRecord,
+      taskSummary,
       shift,
       version,
       login,
@@ -219,6 +251,7 @@ export default function AppProvider({ children }) {
       punchIn,
       punchOut,
       refreshToday,
+      refreshTasks,
     }),
     [
       user,
@@ -229,6 +262,7 @@ export default function AppProvider({ children }) {
       booting,
       today,
       todayRecord,
+      taskSummary,
       shift,
       version,
       login,
@@ -236,6 +270,7 @@ export default function AppProvider({ children }) {
       punchIn,
       punchOut,
       refreshToday,
+      refreshTasks,
     ],
   );
 

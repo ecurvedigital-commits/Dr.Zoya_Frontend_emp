@@ -18,19 +18,43 @@ export const settingsApi = {
   shift: () => api.get("/settings/shift"),
 };
 
+function dataUrlToBlob(dataUrl) {
+  const [header, b64] = String(dataUrl || "").split(",");
+  if (!b64) throw new Error("Captured selfie is empty. Please retake the photo.");
+  const mimeMatch = /^data:([^;]+);base64$/i.exec(header || "");
+  const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function buildPunchForm(dataUrl, location) {
+  const blob = dataUrlToBlob(dataUrl);
+  const ext = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
+  const form = new FormData();
+  form.append("selfie", blob, `selfie.${ext}`);
+  if (location) {
+    if (location.lat != null && location.lng != null) {
+      form.append("lat", String(location.lat));
+      form.append("lng", String(location.lng));
+    }
+    if (location.accuracy != null) form.append("accuracy", String(location.accuracy));
+    if (location.address) form.append("locationAddress", String(location.address));
+    if (location.status) form.append("locationStatus", String(location.status));
+  }
+  return form;
+}
+
 // ---------- Attendance ----------
 export const attendanceApi = {
   today: () => api.get("/attendance/today"),
 
-  /** dataUrl = the captured selfie (data:image/jpeg;base64,...). */
-  punchIn: async (dataUrl) => {
-    const blob = await (await fetch(dataUrl)).blob();
-    const form = new FormData();
-    form.append("selfie", blob, "selfie.jpg");
-    return api.post("/attendance/punch-in", form); // { record }
-  },
+  /** dataUrl = captured selfie, location = { lat, lng, accuracy, address, status }. */
+  punchIn: (dataUrl, location) => api.post("/attendance/punch-in", buildPunchForm(dataUrl, location)),
 
-  punchOut: () => api.post("/attendance/punch-out"), // { record }
+  /** dataUrl = captured selfie, location = { lat, lng, accuracy, address, status }. */
+  punchOut: (dataUrl, location) => api.post("/attendance/punch-out", buildPunchForm(dataUrl, location)),
 
   /** month is 1-12. */
   month: (year, month) => api.get("/attendance/month", { params: { year, month } }),
@@ -46,7 +70,8 @@ export const dashboardApi = {
 export const salaryApi = {
   /** month is 1-12. */
   month: (year, month) => api.get("/salary/month", { params: { year, month } }),
-  history: (months = 12) => api.get("/salary/history", { months }),
+  history: (months = 12) => api.get("/salary/history", { params: { months } }),
+  payslips: (months = 24) => api.get("/salary/payslips", { params: { months } }),
 };
 
 // ---------- Inventory (Clinic Staff View & Consumption) ----------
@@ -142,5 +167,56 @@ export const patientsApi = {
   unlinkFamily: (id, linkId) => api.delete(`/patients/${id}/family/${linkId}`),
 
   createInvoice: (patientId, body) => api.post(`/patients/${patientId}/invoices`, body),
+  updateInvoice: (invoiceId, body) => api.patch(`/patients/invoices/${invoiceId}`, body),
   acceptPayment: (invoiceId, body) => api.post(`/patients/invoices/${invoiceId}/payments`, body),
+};
+
+// ---------- Staff Tasks ----------
+export const tasksApi = {
+  my: (params = {}) => api.get("/tasks/my", { params }),
+  submit: (id, { checklist = [], note = "", photoDataUrl = "", location = null }) => {
+    const form = new FormData();
+    form.append("checklist", JSON.stringify(checklist));
+    form.append("note", note || "");
+    form.append("captureMode", photoDataUrl ? "live_camera" : "none");
+    if (photoDataUrl) {
+      const blob = dataUrlToBlob(photoDataUrl);
+      const ext = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
+      form.append("photo", blob, `task-proof.${ext}`);
+    }
+    if (location) {
+      if (location.lat != null && location.lng != null) {
+        form.append("lat", String(location.lat));
+        form.append("lng", String(location.lng));
+      }
+      if (location.accuracy != null) form.append("accuracy", String(location.accuracy));
+      if (location.address) form.append("locationAddress", String(location.address));
+      if (location.status) form.append("locationStatus", String(location.status));
+    }
+    return api.post(`/tasks/my/${id}/submit`, form);
+  },
+};
+
+// ---------- Employee Expense Claims ----------
+export const expenseClaimsApi = {
+  my: () => api.get("/expense-claims/my"),
+  submit: ({ title, category, amount, expenseDate, notes, branchId, receiptFile }) => {
+    const fd = new FormData();
+    fd.append("title", title);
+    fd.append("category", category);
+    fd.append("amount", String(amount));
+    if (expenseDate) fd.append("expenseDate", expenseDate);
+    if (notes) fd.append("notes", notes);
+    if (branchId) fd.append("branchId", branchId);
+    if (receiptFile) fd.append("receipt", receiptFile);
+    return api.post("/expense-claims/my", fd);
+  },
+  removePending: (id) => api.delete(`/expense-claims/my/${id}`),
+};
+
+// ---------- Employee Leave Requests ----------
+export const leavesApi = {
+  my: () => api.get("/leaves/my"),
+  apply: (body) => api.post("/leaves/my", body),
+  cancel: (id) => api.post(`/leaves/my/${id}/cancel`),
 };

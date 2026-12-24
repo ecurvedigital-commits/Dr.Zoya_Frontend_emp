@@ -24,11 +24,13 @@ export default function PunchScreen() {
 
   const punchedIn = Boolean(todayRecord?.in);
   const punchedOut = Boolean(todayRecord?.out);
+  const onDuty = punchedIn && !punchedOut;
+  const sessions = todayRecord?.sessions || [];
   const firstName = user.name.split(" ")[0];
 
   // SelfieModal awaits this: errors are shown inside the modal.
-  async function handleSelfie(photo) {
-    const rec = await punchIn(photo);
+  async function handleSelfie(photo, location) {
+    const rec = await punchIn(photo, location);
     window.setTimeout(() => {
       setSelfieOpen(false);
       navigate("/dashboard", { replace: true });
@@ -36,8 +38,8 @@ export default function PunchScreen() {
     return rec;
   }
 
-  async function handlePunchOut() {
-    await punchOut();
+  async function handlePunchOut(photo, location) {
+    await punchOut(photo, location);
     setOutOpen(false);
   }
 
@@ -89,8 +91,8 @@ export default function PunchScreen() {
           </h1>
           <p className="animate-fade-up mt-2 text-sm text-slate-500 [animation-delay:0.14s]">
             {punchedOut
-              ? "Your shift is complete for today. Great work!"
-              : punchedIn
+              ? "You punched out. Punch in again with a selfie & location to re-open your dashboard."
+              : onDuty
                 ? "You are on duty. Punch out when your shift ends."
                 : "Punch in with a selfie to start your day."}
           </p>
@@ -121,24 +123,43 @@ export default function PunchScreen() {
               <span className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/30">
                 <Icon name="punchIn" className="h-7 w-7" />
               </span>
-              {punchedIn ? (
+              {onDuty ? (
                 <span className={`rounded-full px-3 py-1 text-[11px] font-bold ring-1 ${todayRecord.isLate ? "bg-amber-50 text-amber-700 ring-amber-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}`}>
                   {todayRecord.isLate ? "Late" : "On time"}
+                </span>
+              ) : punchedOut ? (
+                <span className="rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-700 ring-1 ring-amber-200">
+                  Re-login Required
                 </span>
               ) : (
                 <span className="rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-bold text-indigo-600 ring-1 ring-indigo-100">Pending</span>
               )}
             </div>
-            <h2 className="relative mt-6 text-xl font-extrabold text-slate-900">Punch In</h2>
+            <h2 className="relative mt-6 text-xl font-extrabold text-slate-900">
+              {punchedOut ? "Punch In Again" : "Punch In"}
+            </h2>
             <p className="relative mt-1 text-sm text-slate-500">
-              {punchedIn ? "Your punch-in for today has been recorded." : "Start your shift with selfie verification."}
+              {onDuty
+                ? "You are currently punched in and on duty."
+                : punchedOut
+                  ? `Last punched out at ${formatTime(todayRecord.out)}. Punch in again to resume duty.`
+                  : "Start your shift with selfie verification."}
             </p>
             <div className="relative mt-6 flex items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Punch-in time</p>
-                <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900">{formatTime(todayRecord?.in)}</p>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  {punchedOut ? "First punch-in today" : onDuty && sessions.length > 1 ? "Latest punch-in" : "Punch-in time"}
+                </p>
+                <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900">
+                  {formatTime(onDuty ? (todayRecord?.lastIn || todayRecord?.in) : todayRecord?.in)}
+                </p>
+                {todayRecord?.inLocation?.address && (
+                  <p className="mt-0.5 text-[11px] text-slate-500 truncate max-w-[200px]" title={todayRecord.inLocation.address}>
+                    📍 {todayRecord.inLocation.address}
+                  </p>
+                )}
               </div>
-              {punchedIn ? (
+              {onDuty ? (
                 <div className="flex items-center gap-2">
                   {todayRecord.selfie && (
                     <img src={todayRecord.selfie} alt="Punch-in selfie" className="h-12 w-12 rounded-2xl object-cover ring-2 ring-emerald-300" />
@@ -155,7 +176,7 @@ export default function PunchScreen() {
                 >
                   <span className="animate-pulse-ring absolute inset-0 rounded-2xl bg-indigo-400/40" />
                   <Icon name="camera" className="relative h-[18px] w-[18px]" />
-                  <span className="relative">Punch In</span>
+                  <span className="relative">{punchedOut ? "Punch In Again" : "Punch In"}</span>
                 </button>
               )}
             </div>
@@ -195,7 +216,7 @@ export default function PunchScreen() {
             <div className="relative mt-6 flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  {punchedOut ? "Punch-out time" : "Working time"}
+                  {punchedOut ? "Last punch-out" : "Working time"}
                 </p>
                 <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900">
                   {punchedOut ? formatTime(todayRecord.out) : formatClock(workedMs(todayRecord, now.getTime()))}
@@ -204,11 +225,11 @@ export default function PunchScreen() {
               {!punchedOut && (
                 <button
                   type="button"
-                  disabled={!punchedIn}
+                  disabled={!onDuty}
                   onClick={() => setOutOpen(true)}
                   className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-500 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-rose-500/25 transition hover:shadow-rose-500/45 active:scale-95 disabled:cursor-not-allowed disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none"
                 >
-                  <Icon name={punchedIn ? "punchOut" : "lock"} className="h-[18px] w-[18px]" />
+                  <Icon name={onDuty ? "punchOut" : "lock"} className="h-[18px] w-[18px]" />
                   Punch Out
                 </button>
               )}
@@ -216,7 +237,7 @@ export default function PunchScreen() {
           </article>
         </section>
 
-        {punchedIn && (
+        {onDuty && (
           <div className="animate-fade-up mt-8 flex justify-center [animation-delay:0.45s]">
             <Link
               to="/dashboard"
@@ -227,6 +248,27 @@ export default function PunchScreen() {
               <Icon name="arrowRight" className="h-4 w-4 transition group-hover:translate-x-1" />
             </Link>
           </div>
+        )}
+
+        {sessions.length > 0 && (
+          <section className="mx-auto mt-8 max-w-2xl rounded-3xl border border-slate-200/80 bg-white/90 p-5 shadow-sm">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              Today&apos;s Duty Log ({sessions.length} session{sessions.length === 1 ? "" : "s"})
+            </p>
+            <div className="mt-3 space-y-2">
+              {sessions.map((s) => (
+                <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 px-3.5 py-2 text-xs">
+                  <div className="font-semibold text-slate-700">
+                    Session #{s.sessionNumber}{s.sessionNumber > 1 ? " (Re-login)" : ""}:{" "}
+                    <span className="font-bold text-indigo-700">{formatTime(s.punchInAt)}</span>
+                    {" → "}
+                    <span className="font-bold text-slate-900">{s.punchOutAt ? formatTime(s.punchOutAt) : "Active"}</span>
+                  </div>
+                  {s.inLocation?.address && <span className="text-[11px] text-slate-400 truncate max-w-[220px]">📍 {s.inLocation.address}</span>}
+                </div>
+              ))}
+            </div>
+          </section>
         )}
       </div>
 

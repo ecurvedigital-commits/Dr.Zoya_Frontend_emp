@@ -26,7 +26,7 @@ import {
 } from "../utils/attendance";
 
 export default function Dashboard() {
-  const { user, todayRecord, shift, version, punchOut } = useApp();
+  const { user, todayRecord, taskSummary, shift, version, punchOut } = useApp();
   const now = useNow();
   const [outOpen, setOutOpen] = useState(false);
   const [data, setData] = useState(null);
@@ -115,19 +115,36 @@ export default function Dashboard() {
 
           <div className="relative mt-8 grid gap-3 sm:grid-cols-3">
             <div className="glass rounded-2xl p-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-100/60">Punch in</span>
-                <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${late ? "bg-amber-400/20 text-amber-300" : "bg-emerald-400/20 text-emerald-300"}`}>
-                  {late ? "LATE" : "ON TIME"}
-                </span>
+                <div className="flex items-center gap-1">
+                  {(todayRecord?.reLoginCount || 0) > 0 && (
+                    <span className="rounded-full bg-sky-400/20 px-2 py-0.5 text-[9px] font-bold text-sky-200">
+                      SESSION #{(todayRecord.sessions || []).length}
+                    </span>
+                  )}
+                  <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${late ? "bg-amber-400/20 text-amber-300" : "bg-emerald-400/20 text-emerald-300"}`}>
+                    {late ? "LATE" : "ON TIME"}
+                  </span>
+                </div>
               </div>
-              <p className="mt-2 text-2xl font-extrabold tabular-nums">{formatTime(todayRecord?.in)}</p>
-              <p className="text-[11px] text-indigo-100/50">Selfie verified</p>
+              <p className="mt-2 text-2xl font-extrabold tabular-nums">{formatTime(todayRecord?.lastIn || todayRecord?.in)}</p>
+              <p className="truncate text-[11px] text-indigo-100/60" title={todayRecord?.inLocation?.address || ""}>
+                {todayRecord?.inLocation?.address ? `📍 ${todayRecord.inLocation.address}` : "Selfie verified"}
+              </p>
             </div>
             <div className="glass rounded-2xl p-4">
               <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-100/60">Punch out</span>
               <p className="mt-2 text-2xl font-extrabold tabular-nums">{todayRecord?.out ? formatTime(todayRecord.out) : "--:--"}</p>
-              <p className="text-[11px] text-indigo-100/50">{todayRecord?.out ? "Shift closed" : leftMs ? `${formatDuration(leftMs)} left for full day` : "Full day completed"}</p>
+              <p className="truncate text-[11px] text-indigo-100/60" title={todayRecord?.outLocation?.address || ""}>
+                {todayRecord?.out
+                  ? todayRecord?.outLocation?.address
+                    ? `📍 ${todayRecord.outLocation.address}`
+                    : "Shift & selfie verified"
+                  : leftMs
+                    ? `${formatDuration(leftMs)} left for full day`
+                    : "Full day completed"}
+              </p>
             </div>
             <div className="glass rounded-2xl p-4">
               <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-100/60">Working hours</span>
@@ -197,6 +214,78 @@ export default function Dashboard() {
         </section>
       </div>
 
+      {/* ---------- my tasks strip ---------- */}
+      <section className="animate-fade-up card p-5 sm:p-6 [animation-delay:0.06s]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-lg font-extrabold tracking-tight text-slate-900">My Daily &amp; Monthly Tasks</h3>
+              {(taskSummary?.counts?.rework || 0) > 0 && (
+                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                  {taskSummary.counts.rework} Rework Needed
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400">
+              Pending Today: <b>{taskSummary?.counts?.pendingToday ?? 0}</b> · Monthly Pending:{" "}
+              <b>{taskSummary?.counts?.pendingMonthly ?? 0}</b> · Awaiting Admin Check:{" "}
+              <b>{taskSummary?.counts?.submitted ?? 0}</b> · Verified:{" "}
+              <b className="text-emerald-600">{taskSummary?.counts?.verified ?? 0}</b>
+            </p>
+          </div>
+          <Link
+            to="/tasks"
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
+          >
+            <Icon name="fileText" className="h-4 w-4" />
+            Open My Tasks ({taskSummary?.counts?.actionNeeded ?? 0} due)
+          </Link>
+        </div>
+
+        {(taskSummary?.urgentItems || []).length > 0 ? (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {taskSummary.urgentItems.slice(0, 6).map((t) => (
+              <Link
+                key={t.id}
+                to="/tasks"
+                className={`group rounded-2xl border p-3.5 transition hover:shadow-md ${
+                  t.status === "rework"
+                    ? "border-rose-200 bg-rose-50/50 hover:border-rose-300"
+                    : "border-slate-200 bg-slate-50/60 hover:border-indigo-300 hover:bg-white"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      t.status === "rework"
+                        ? "bg-rose-100 text-rose-700"
+                        : t.frequency === "monthly"
+                          ? "bg-violet-100 text-violet-700"
+                          : "bg-amber-100 text-amber-700"
+                    }`}
+                  >
+                    {t.status === "rework" ? "Rework" : t.frequency}
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500">{t.dueDate}</span>
+                </div>
+                <p className="mt-2 truncate text-sm font-bold text-slate-900 group-hover:text-indigo-700">{t.title}</p>
+                <p className="mt-1 truncate text-[11px] text-slate-500">
+                  {t.status === "rework" && t.reviewNote
+                    ? `Admin Note: ${t.reviewNote}`
+                    : t.proofMode === "mandatory_camera"
+                      ? "Live camera proof required"
+                      : t.category}
+                </p>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 rounded-xl bg-emerald-50/70 px-3.5 py-2.5 text-xs font-semibold text-emerald-700">
+            All due daily and monthly tasks are submitted or verified!
+          </p>
+        )}
+      </section>
+
       {/* ---------- month stats ---------- */}
       <div className="flex items-end justify-between">
         <div>
@@ -247,12 +336,12 @@ export default function Dashboard() {
         />
         <StatCard
           label="Earned so far"
-          value={Math.round(salary?.earnedTillToday || 0)}
+          value={Math.round(salary?.netPayable ?? salary?.earnedTillToday ?? 0)}
           prefix="₹"
           icon="wallet"
           tone="amber"
-          ratio={salary?.monthlySalary ? salary.earnedTillToday / salary.monthlySalary : 0}
-          hint={`${salary?.paidDaysTillToday ?? 0} paid days · of ${formatMoney(salary?.monthlySalary)}`}
+          ratio={salary?.monthlySalary ? (salary?.earnedTillToday || 0) / salary.monthlySalary : 0}
+          hint={`${salary?.paidDaysTillToday ?? 0} paid days · of ${formatMoney(salary?.monthlySalary)}${salary?.reimbursements > 0 ? ` + ${formatMoney(salary.reimbursements)} exp` : ""}`}
           delay={0.28}
         />
       </div>
@@ -365,8 +454,8 @@ export default function Dashboard() {
       <PunchOutModal
         open={outOpen}
         onClose={() => setOutOpen(false)}
-        onConfirm={async () => {
-          await punchOut();
+        onConfirm={async (photo, location) => {
+          await punchOut(photo, location);
           setOutOpen(false);
         }}
         record={todayRecord}

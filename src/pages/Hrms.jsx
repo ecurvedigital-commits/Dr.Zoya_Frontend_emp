@@ -24,6 +24,8 @@ import {
 
 const NO_RECORD = {
   absent: ["x", "bg-rose-50 text-rose-500", "No punch-in record for this day"],
+  paid_leave: ["plane", "bg-indigo-50 text-indigo-600", "Approved Paid Leave (No salary deduction)"],
+  unpaid_leave: ["plane", "bg-slate-100 text-slate-500", "Approved Unpaid Leave"],
   missed_punch: ["alert", "bg-rose-50 text-rose-500", "Punched in but never punched out"],
   weekly_off: ["coffee", "bg-slate-100 text-slate-400", "Weekly off — enjoy your day!"],
   upcoming: ["calendar", "bg-slate-100 text-slate-400", "This day is still upcoming"],
@@ -473,10 +475,13 @@ function SalaryCard({ salary, history }) {
             <p className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-indigo-100/60">
               <Icon name="wallet" className="h-4 w-4" /> Salary · {MONTHS[salary.month - 1]} {salary.year}
             </p>
-            <p className="mt-3 text-4xl font-extrabold tabular-nums tracking-tight">{formatMoney(salary.earned)}</p>
+            <p className="mt-3 text-4xl font-extrabold tabular-nums tracking-tight">
+              {formatMoney(salary.netPayable ?? salary.earned)}
+            </p>
             <p className="mt-1 text-xs text-indigo-100/60">
               {salary.isFinal ? "Earned this month" : `Earned till ${new Date(salary.countedTill).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}
-              {" · "}of {formatMoney(salary.monthlySalary)}
+              {" · "}base {formatMoney(salary.earned)} of {formatMoney(salary.monthlySalary)}
+              {salary.reimbursements > 0 ? ` + ${formatMoney(salary.reimbursements)} approved expenses` : ""}
             </p>
           </div>
           <span
@@ -495,8 +500,8 @@ function SalaryCard({ salary, history }) {
         <div className="relative mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
             ["Paid days", salary.paidDays],
-            ["Days in month", salary.daysInMonth],
             ["Daily rate", formatMoney(salary.dailyRate)],
+            ["Approved expenses", formatMoney(salary.reimbursements || 0)],
             ["Deduction", formatMoney(salary.deduction)],
           ].map(([k, v]) => (
             <div key={k} className="glass rounded-2xl p-3">
@@ -505,6 +510,21 @@ function SalaryCard({ salary, history }) {
             </div>
           ))}
         </div>
+        {(salary.reimbursementItems || []).length > 0 && (
+          <div className="relative mt-4 rounded-2xl border border-white/10 bg-white/5 p-3 text-xs">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 mb-1.5">
+              Included Staff Expense Claims
+            </p>
+            <div className="space-y-1">
+              {salary.reimbursementItems.map((c) => (
+                <div key={c.id} className="flex items-center justify-between text-indigo-100/90">
+                  <span className="truncate">{c.claimNumber} · {c.title} ({c.expenseDate})</span>
+                  <b className="tabular-nums text-emerald-300">+{formatMoney(c.amount)}</b>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card flex flex-col p-6">

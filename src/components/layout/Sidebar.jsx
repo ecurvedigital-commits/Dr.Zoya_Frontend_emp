@@ -20,8 +20,9 @@ const NAV = [
   {
     section: "Self service",
     items: [
-      { label: "Leave Requests", icon: "plane" },
-      { label: "Payslips", icon: "wallet" },
+      { to: "/expenses", label: "My Expenses", icon: "wallet", badge: "Claims" },
+      { to: "/leaves", label: "Leave Requests", icon: "plane", badge: "Apply" },
+      { to: "/payslips", label: "Payslips", icon: "fileText", badge: "Slips" },
       { label: "Settings", icon: "settings" },
     ],
   },
@@ -92,12 +93,27 @@ function NavItem({ item, collapsed, index, onNavigate }) {
 }
 
 export default function Sidebar({ collapsed, mobileOpen, onClose, onToggleCollapse }) {
-  const { user, todayRecord, logout } = useApp();
+  const { user, todayRecord, taskSummary, logout } = useApp();
   const now = useNow();
   const onDuty = todayRecord?.in && !todayRecord?.out;
+  const actionCount = taskSummary?.counts?.actionNeeded || 0;
   let navIndex = 0;
 
   const navGroups = NAV.map((group) => {
+    if (group.section === "Main") {
+      return {
+        ...group,
+        items: [
+          ...group.items,
+          {
+            to: "/tasks",
+            label: "My Tasks",
+            icon: "fileText",
+            badge: actionCount > 0 ? `${actionCount} due` : "Tasks",
+          },
+        ],
+      };
+    }
     if (group.section !== "Clinic") return group;
     const items = [];
     if (user?.canManagePatients) {

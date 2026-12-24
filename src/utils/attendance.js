@@ -68,9 +68,19 @@ export function formatMoney(value) {
   return `₹${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 }
 
-/** Milliseconds worked; live (until `now`) while still on duty. */
+/** Milliseconds worked; live (until `now`) while still on duty, summed across all sessions. */
 export function workedMs(rec, now = Date.now()) {
   if (!rec?.in) return 0;
+  if (Array.isArray(rec.sessions) && rec.sessions.length > 0) {
+    let total = 0;
+    for (const s of rec.sessions) {
+      if (!s?.punchInAt) continue;
+      const start = new Date(s.punchInAt).getTime();
+      const end = s.punchOutAt ? new Date(s.punchOutAt).getTime() : now;
+      total += Math.max(0, end - start);
+    }
+    return total;
+  }
   const end = rec.out ? new Date(rec.out).getTime() : now;
   return Math.max(0, end - new Date(rec.in).getTime());
 }
@@ -97,8 +107,20 @@ export function toRecord(api) {
     id: api.id,
     date: api.date,
     in: api.punchInAt,
+    lastIn: api.lastPunchInAt || api.punchInAt,
     out: api.punchOutAt,
     selfie: assetUrl(api.selfieUrl),
+    outSelfie: assetUrl(api.outSelfieUrl),
+    inLocation: api.inLocation || null,
+    outLocation: api.outLocation || null,
+    sessions: Array.isArray(api.sessions)
+      ? api.sessions.map((s) => ({
+          ...s,
+          selfie: assetUrl(s.selfieUrl),
+          outSelfie: assetUrl(s.outSelfieUrl),
+        }))
+      : [],
+    reLoginCount: api.reLoginCount || 0,
     status: api.status,
     workedMinutes: api.workedMinutes,
     isLate: Boolean(api.isLate),
@@ -135,6 +157,8 @@ export const STATUS = {
   full_day: style("Full day", "P", "emerald"),
   short_leave: style("Short leave", "SL", "amber"),
   half_day: style("Half day", "HD", "orange"),
+  paid_leave: style("Paid leave", "PL", "indigo"),
+  unpaid_leave: style("Unpaid leave", "UL", "slate"),
   absent: style("Absent", "A", "rose"),
   missed_punch: style("Missed punch", "MP", "rose"),
   weekly_off: style("Weekly off", "WO", "slate"),

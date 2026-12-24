@@ -7,6 +7,10 @@ import LoginScreen from "./pages/LoginScreen";
 import PunchScreen from "./pages/PunchScreen";
 import Dashboard from "./pages/Dashboard";
 import Hrms from "./pages/Hrms";
+import Tasks from "./pages/Tasks";
+import Expenses from "./pages/Expenses";
+import Leaves from "./pages/Leaves";
+import Payslips from "./pages/Payslips";
 import Inventory from "./pages/Inventory";
 import SellProducts from "./pages/SellProducts";
 import Appointments from "./pages/Appointments";
@@ -22,10 +26,11 @@ function RequireAuth({ children }) {
   return user ? children : <Navigate to="/login" replace />;
 }
 
-/** Dashboard area opens only after today's punch-in (with selfie). */
+/** Dashboard area opens only while actively punched in (punched out staff must punch in again). */
 function RequirePunchIn({ children }) {
   const { todayRecord } = useApp();
-  return todayRecord?.in ? children : <Navigate to="/attendance" replace />;
+  const onDuty = Boolean(todayRecord?.in && !todayRecord?.out);
+  return onDuty ? children : <Navigate to="/attendance" replace />;
 }
 
 /** Only employees assigned by the Admin can access Inventory stock & consumption. */
@@ -78,6 +83,10 @@ export default function App() {
           >
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/hrms" element={<Hrms />} />
+            <Route path="/tasks" element={<Tasks />} />
+            <Route path="/expenses" element={<Expenses />} />
+            <Route path="/leaves" element={<Leaves />} />
+            <Route path="/payslips" element={<Payslips />} />
             <Route
               path="/inventory"
               element={

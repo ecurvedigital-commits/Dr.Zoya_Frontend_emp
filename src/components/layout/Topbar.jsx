@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import Icon from "../Icon";
 import { Avatar } from "../Brand";
 import PunchOutModal from "../PunchOutModal";
@@ -10,6 +10,10 @@ import { formatClock, workedMs } from "../../utils/attendance";
 const TITLES = {
   "/dashboard": ["Dashboard", "Overview"],
   "/hrms": ["HRMS", "Attendance calendar"],
+  "/tasks": ["My Tasks", "Daily & Monthly"],
+  "/expenses": ["My Expenses", "Claims & Reimbursements"],
+  "/leaves": ["Leave Requests", "Apply & Track"],
+  "/payslips": ["My Payslips", "Salary & Payouts"],
   "/inventory": ["Clinic Inventory", "Stock & batches"],
   "/sell": ["Sell Products", "Point of sale"],
   "/appointments": ["Appointments", "Front desk"],
@@ -18,12 +22,26 @@ const TITLES = {
 };
 
 export default function Topbar({ onMenu }) {
-  const { user, branches = [], activeBranch, activeBranchId, selectBranch, todayRecord, punchOut } = useApp();
+  const { user, branches = [], activeBranch, activeBranchId, selectBranch, todayRecord, taskSummary, punchOut } = useApp();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const now = useNow();
   const [outOpen, setOutOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellRef = useRef(null);
   const [title, crumb] = TITLES[pathname] || ["Employee Portal", ""];
   const onDuty = todayRecord?.in && !todayRecord?.out;
+
+  const counts = taskSummary?.counts || { actionNeeded: 0, rework: 0, pendingToday: 0, pendingMonthly: 0 };
+  const urgentItems = taskSummary?.urgentItems || [];
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (bellRef.current && !bellRef.current.contains(e.target)) setBellOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
 
   return (
     <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/75 backdrop-blur-xl">
@@ -78,6 +96,114 @@ export default function Topbar({ onMenu }) {
             <span className="text-sm font-bold tabular-nums text-slate-800">
               {now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })}
             </span>
+          </div>
+
+          {/* Task Notification Bell */}
+          <div ref={bellRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setBellOpen((o) => !o)}
+              className={`relative grid h-10 w-10 cursor-pointer place-items-center rounded-xl border transition ${
+                counts.rework > 0
+                  ? "border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
+                  : counts.actionNeeded > 0
+                    ? "border-indigo-200 bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
+                    : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+              }`}
+              aria-label="Task Notifications"
+              title="Task Notifications"
+            >
+              <Icon name="bell" className="h-5 w-5" />
+              {counts.actionNeeded > 0 && (
+                <span
+                  className={`absolute -right-1 -top-1 grid min-w-[18px] h-[18px] place-items-center rounded-full px-1 text-[10px] font-extrabold text-white ring-2 ring-white ${
+                    counts.rework > 0 ? "bg-rose-600 animate-pulse" : "bg-indigo-600"
+                  }`}
+                >
+                  {counts.actionNeeded > 9 ? "9+" : counts.actionNeeded}
+                </span>
+              )}
+            </button>
+
+            {bellOpen && (
+              <div className="absolute right-0 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/15 z-40">
+                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900">Task Notifications</p>
+                    <p className="text-[11px] text-slate-500">
+                      {counts.rework > 0
+                        ? `${counts.rework} rework alert · ${counts.pendingToday + counts.pendingMonthly} pending`
+                        : counts.actionNeeded > 0
+                          ? `${counts.pendingToday} today · ${counts.pendingMonthly} monthly pending`
+                          : "All assigned tasks are up to date"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBellOpen(false);
+                      navigate("/tasks");
+                    }}
+                    className="cursor-pointer text-xs font-bold text-indigo-600 hover:underline"
+                  >
+                    View All
+                  </button>
+                </div>
+
+                <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+                  {urgentItems.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-400">
+                      No pending tasks or rework alerts right now.
+                    </div>
+                  ) : (
+                    urgentItems.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          setBellOpen(false);
+                          navigate("/tasks");
+                        }}
+                        className="flex w-full cursor-pointer items-start gap-2.5 px-4 py-3 text-left transition hover:bg-slate-50"
+                      >
+                        <span
+                          className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                            t.status === "rework"
+                              ? "bg-rose-500"
+                              : t.frequency === "monthly"
+                                ? "bg-violet-500"
+                                : "bg-amber-500"
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="truncate text-xs font-bold text-slate-800">{t.title}</p>
+                            <span
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                t.status === "rework"
+                                  ? "bg-rose-100 text-rose-700"
+                                  : t.frequency === "monthly"
+                                    ? "bg-violet-100 text-violet-700"
+                                    : "bg-amber-100 text-amber-700"
+                              }`}
+                            >
+                              {t.status === "rework" ? "Rework" : t.frequency}
+                            </span>
+                          </div>
+                          {t.status === "rework" && t.reviewNote ? (
+                            <p className="mt-0.5 line-clamp-2 text-[11px] font-medium text-rose-600">{t.reviewNote}</p>
+                          ) : (
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              Due {t.dueDate} {t.proofMode === "mandatory_camera" ? "· Live Camera" : ""}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div

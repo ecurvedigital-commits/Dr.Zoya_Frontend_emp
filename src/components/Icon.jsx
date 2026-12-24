@@ -195,6 +195,12 @@ const PATHS = {
     </>
   ),
   rupee: <path d="M6 4h11M6 9h11M9 4a4.5 4.5 0 0 1 0 9H6l7 7" />,
+  mapPin: (
+    <>
+      <path d="M12 21s-6-5.7-6-10.5a6 6 0 1 1 12 0C18 15.3 12 21 12 21Z" />
+      <circle cx="12" cy="10.5" r="2.5" />
+    </>
+  ),
 };
 
 export default function Icon({ name, className = "h-5 w-5", strokeWidth = 1.8 }) {

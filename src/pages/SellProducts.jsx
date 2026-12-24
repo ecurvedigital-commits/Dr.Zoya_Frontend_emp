@@ -7,7 +7,10 @@ import Modal from "../components/Modal";
 import PatientAutoSuggestInputs from "../components/PatientAutoSuggestInputs";
 import { ErrorState, Spinner } from "../components/Loader";
 import { formatMoney, formatTime } from "../utils/attendance";
+import { exportSaleReceiptPdf } from "../utils/salePdf";
 import { printSaleReceipt } from "../utils/salePrint";
+import WhatsAppReceiptModal from "../components/WhatsAppReceiptModal";
+import { buildSaleWhatsAppMessage } from "../utils/whatsapp";
 
 const PAYMENT_METHODS = [
   { key: "upi_qr", label: "UPI / QR" },
@@ -21,7 +24,7 @@ const PAY_LABEL = { upi_qr: "UPI / QR", cash: "Cash", card: "Card", split: "Spli
 const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 const isDiscreteUnit = (unit) => ["tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules"].includes(String(unit || "").trim().toLowerCase());
 
-function ReceiptModal({ sale, onClose, onCustomerSaved }) {
+function ReceiptModal({ sale, onClose, onCustomerSaved, onWhatsApp }) {
   const [editingCustomer, setEditingCustomer] = useState(false);
   const [cName, setCName] = useState(() => sale?.patientName || "");
   const [cPhone, setCPhone] = useState(() => sale?.patientPhone || "");
@@ -30,6 +33,7 @@ function ReceiptModal({ sale, onClose, onCustomerSaved }) {
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [custErr, setCustErr] = useState("");
   const [printingReceipt, setPrintingReceipt] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   if (!sale) return null;
   const split = sale.paymentSplit || {};
@@ -166,7 +170,23 @@ function ReceiptModal({ sale, onClose, onCustomerSaved }) {
               Inclusive of all taxes{sale.taxTotal > 0 ? ` (incl. GST ${formatMoney(sale.taxTotal)})` : ""}
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <button
+              type="button"
+              disabled={downloadingPdf}
+              onClick={async () => {
+                setDownloadingPdf(true);
+                try {
+                  await exportSaleReceiptPdf(sale);
+                } finally {
+                  setDownloadingPdf(false);
+                }
+              }}
+              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Icon name="download" className="h-4 w-4" />
+              {downloadingPdf ? "PDF…" : "PDF"}
+            </button>
             <button
               type="button"
               disabled={printingReceipt}
@@ -178,12 +198,20 @@ function ReceiptModal({ sale, onClose, onCustomerSaved }) {
                   setPrintingReceipt(false);
                 }
               }}
-              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-indigo-200 bg-indigo-50 py-3 text-sm font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-indigo-200 bg-indigo-50 py-3 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
             >
               <Icon name="printer" className="h-4 w-4" />
-              {printingReceipt ? "Preparing Print…" : "Print Receipt"}
+              {printingReceipt ? "Print…" : "Print"}
             </button>
-            <button type="button" onClick={onClose} className="cursor-pointer rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700">
+            <button
+              type="button"
+              onClick={() => onWhatsApp?.(sale)}
+              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 py-3 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+            >
+              <Icon name="whatsapp" className="h-4 w-4" />
+              WhatsApp
+            </button>
+            <button type="button" onClick={onClose} className="cursor-pointer rounded-2xl bg-indigo-600 py-3 text-xs font-bold text-white hover:bg-indigo-700">
               Done
             </button>
           </div>
@@ -222,6 +250,7 @@ export default function SellProducts() {
   const [submitErr, setSubmitErr] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [completedSale, setCompletedSale] = useState(null);
+  const [waSale, setWaSale] = useState(null);
   const [idemKey, setIdemKey] = useState(() =>
     crypto.randomUUID ? `sale-${crypto.randomUUID()}` : `sale-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   );
@@ -904,11 +933,29 @@ export default function SellProducts() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => exportSaleReceiptPdf(s)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                          title="Download PDF Receipt"
+                        >
+                          <Icon name="download" className="h-3.5 w-3.5" />
+                          PDF
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => printSaleReceipt(s)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
                         >
                           <Icon name="printer" className="h-3.5 w-3.5" />
                           Print
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setWaSale(s)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                          title="Send Receipt & PDF via WhatsApp Web"
+                        >
+                          <Icon name="whatsapp" className="h-3.5 w-3.5" />
+                          WhatsApp
                         </button>
                       </div>
                     </td>
@@ -925,6 +972,7 @@ export default function SellProducts() {
           key={completedSale.id}
           sale={completedSale}
           onClose={() => setCompletedSale(null)}
+          onWhatsApp={(s) => setWaSale(s)}
           onCustomerSaved={(updatedSale) => {
             setCompletedSale(updatedSale);
             setData((prev) =>
@@ -933,6 +981,18 @@ export default function SellProducts() {
                 : prev,
             );
           }}
+        />
+      )}
+
+      {waSale && (
+        <WhatsAppReceiptModal
+          title={`WhatsApp Sale Receipt · ${waSale.saleNumber}`}
+          subtitle={`${waSale.patientName || "Walk-in Customer"}${waSale.branch?.name ? ` · ${waSale.branch.name}` : ""}`}
+          initialPhone={waSale.patientPhone || ""}
+          initialMessage={buildSaleWhatsAppMessage(waSale)}
+          defaultFilename={`${waSale.saleNumber || "receipt"}.pdf`}
+          buildPdfBlob={() => exportSaleReceiptPdf(waSale, undefined, { returnBlob: true })}
+          onClose={() => setWaSale(null)}
         />
       )}
     </div>

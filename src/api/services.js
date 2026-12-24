@@ -118,6 +118,7 @@ export const appointmentsApi = {
   confirm: (id, body = {}) => api.post(`/appointments/${id}/confirm`, body),
   collectPayment: (id, body) => api.post(`/appointments/${id}/collect-payment`, body),
   updateStatus: (id, body) => api.patch(`/appointments/${id}/status`, body),
+  logWhatsApp: (id, body = {}) => api.post(`/appointments/${id}/whatsapp-log`, body),
 };
 
 export const consultationsApi = {

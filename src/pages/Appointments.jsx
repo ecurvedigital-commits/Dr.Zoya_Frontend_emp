@@ -4,6 +4,8 @@ import { appointmentsApi } from "../api/services";
 import { errorMessage } from "../api/axios";
 import Icon from "../components/Icon";
 import PatientAutocomplete from "../components/PatientAutocomplete";
+import WhatsAppAppointmentModal from "../components/WhatsAppAppointmentModal";
+import { normalizeWhatsAppPhone } from "../utils/whatsapp";
 import { ErrorState, Spinner } from "../components/Loader";
 import { dateKey, pad } from "../utils/attendance";
 
@@ -277,6 +279,8 @@ export default function Appointments() {
   const [showAllDates, setShowAllDates] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
   const [confirmTarget, setConfirmTarget] = useState(null);
+  const [whatsAppTarget, setWhatsAppTarget] = useState(null);
+  const [lastWhatsAppApt, setLastWhatsAppApt] = useState(null);
 
   // Scheduling Form (Screenshot 2)
   const [appointmentFor, setAppointmentFor] = useState("Dentist");
@@ -388,6 +392,7 @@ export default function Appointments() {
         idempotencyKey: idemKey,
       });
       setSuccessMsg(`Scheduled ${res.appointment.appointmentNumber} for ${res.appointment.patientName}`);
+      setLastWhatsAppApt(res.appointment);
       resetForm();
       setReloadKey((k) => k + 1);
     } catch (err) {
@@ -453,7 +458,21 @@ export default function Appointments() {
           </div>
 
           {submitErr && <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">{submitErr}</div>}
-          {successMsg && <div className="rounded-xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700">{successMsg}</div>}
+          {successMsg && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700">
+              <span>{successMsg}</span>
+              {lastWhatsAppApt && normalizeWhatsAppPhone(lastWhatsAppApt.patientPhone) && (
+                <button
+                  type="button"
+                  onClick={() => setWhatsAppTarget(lastWhatsAppApt)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                >
+                  <Icon name="whatsapp" className="h-3.5 w-3.5" />
+                  Send WhatsApp
+                </button>
+              )}
+            </div>
+          )}
 
           {/* PATIENT & PROVIDER */}
           <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5 space-y-3">
@@ -709,6 +728,15 @@ export default function Appointments() {
                               Consultation Started
                             </span>
                           )}
+                          {a.whatsappSentCount > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
+                              title={`WhatsApp sent ${a.whatsappSentCount}×${a.whatsappLastSentByName ? ` by ${a.whatsappLastSentByName}` : ""}`}
+                            >
+                              <Icon name="whatsapp" className="h-3 w-3" />
+                              WA Sent{a.whatsappSentCount > 1 ? ` (${a.whatsappSentCount})` : ""}
+                            </span>
+                          )}
                         </div>
                         <h3 className="mt-1 text-base font-extrabold text-slate-900">
                           {a.patientName}
@@ -776,15 +804,36 @@ export default function Appointments() {
                         )}
                       </div>
 
-                      {!a.linkedConsultation && a.status !== "cancelled" && a.status !== "pending_confirmation" && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/consultations?appointmentId=${a.id}`)}
-                          className="cursor-pointer rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
-                        >
-                          Start Consultation →
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {a.status !== "pending_confirmation" && a.status !== "cancelled" && (
+                          <button
+                            type="button"
+                            onClick={() => setWhatsAppTarget(a)}
+                            title={
+                              normalizeWhatsAppPhone(a.patientPhone)
+                                ? "Send confirmation / reminder via WhatsApp Web"
+                                : "Patient phone missing or invalid"
+                            }
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                              normalizeWhatsAppPhone(a.patientPhone)
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                : "border-slate-200 bg-slate-50 text-slate-400"
+                            }`}
+                          >
+                            <Icon name="whatsapp" className="h-4 w-4" />
+                            <span>WhatsApp</span>
+                          </button>
+                        )}
+                        {!a.linkedConsultation && a.status !== "cancelled" && a.status !== "pending_confirmation" && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/consultations?appointmentId=${a.id}`)}
+                            className="cursor-pointer rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                          >
+                            Start Consultation →
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -801,8 +850,18 @@ export default function Appointments() {
           onClose={() => setConfirmTarget(null)}
           onConfirmed={(confirmed) => {
             setSuccessMsg(`Confirmed website slot ${confirmed.appointmentNumber} for ${confirmed.patientName}`);
+            setLastWhatsAppApt(confirmed);
             setReloadKey((k) => k + 1);
           }}
+        />
+      )}
+
+      {whatsAppTarget && (
+        <WhatsAppAppointmentModal
+          appointment={whatsAppTarget}
+          clinicName={config?.branch?.name || "DNA Skin & Dental Clinic"}
+          onClose={() => setWhatsAppTarget(null)}
+          onSent={() => setReloadKey((k) => k + 1)}
         />
       )}
     </div>
